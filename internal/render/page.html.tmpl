@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{- if .Preview}}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+{{- end}}
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>{{.Trace.Title}}{{if .Preview}} · preview{{end}} · OpenKnow</title>
+<style{{if .Nonce}} nonce="{{.Nonce}}"{{end}}>{{css}}</style>
+</head>
+<body>
+{{- $t := .Trace}}
+<header class="bar">
+  <div class="bar-inner">
+    <a class="brand" href="{{if .Preview}}#top{{else}}/{{end}}" aria-label="OpenKnow home"><span class="dot"></span>OpenKnow</a>
+    <div class="bar-title" title="{{$t.Title}}">{{$t.Title}}</div>
+    <div class="bar-actions">
+      {{- if .Preview}}
+      <span class="pill pill-warn" title="Nothing has been uploaded">Preview</span>
+      {{- else}}
+      {{- if gt (len .Revisions) 1}}
+      <details class="menu revs">
+        <summary class="pill pill-btn" title="Show another revision">rev {{$t.Rev}}{{if lt $t.Rev .LatestRev}} of {{.LatestRev}}{{end}} <span aria-hidden="true">▾</span></summary>
+        <div class="menu-pop">
+          <div class="menu-who">Revisions · same link, newest first</div>
+          {{- $latest := .LatestRev}}{{$now := .Now}}
+          {{- range .Revisions}}
+          <a href="/t/{{$t.ID}}{{if ne .Rev $latest}}?rev={{.Rev}}{{end}}"{{if eq .Rev $t.Rev}} aria-current="page"{{end}}>
+            <span class="rev-n">rev {{.Rev}}</span> <span class="rev-meta">{{.Messages}} msgs · <time datetime="{{iso .At}}" title="{{date .At}}" data-rel>{{ago .At $now}}</time></span>
+          </a>
+          {{- end}}
+        </div>
+      </details>
+      {{- else if $t.Rev}}<span class="pill">rev {{$t.Rev}}</span>{{end}}
+      <button class="btn" type="button" data-copy-link>Copy link</button>
+      {{- if .Viewer}}
+      <details class="menu">
+        <summary class="avatar" title="{{.Viewer}}">{{slice .Viewer 0 1}}</summary>
+        <div class="menu-pop">
+          <div class="menu-who">{{.Viewer}}</div>
+          <a href="/">Traces</a>
+          <a href="/settings/tokens">API tokens</a>
+          <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
+        </div>
+      </details>
+      {{- end}}
+      {{- end}}
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <section class="intro">
+    <h1>{{$t.Title}}</h1>
+    <dl class="meta">
+      <div><dt>Agent</dt><dd>{{agentName $t.Agent}}</dd></div>
+      {{- if and $t.OwnerEmail (not .Preview)}}<div><dt>Shared by</dt><dd>{{$t.OwnerEmail}}</dd></div>{{end}}
+      {{- if not $t.UploadedAt.IsZero}}<div><dt>Updated</dt><dd><time datetime="{{iso $t.UploadedAt}}" title="{{date $t.UploadedAt}}" data-rel>{{ago $t.UploadedAt .Now}}</time></dd></div>{{end}}
+      {{- if $t.Model}}<div><dt>Model</dt><dd>{{$t.Model}}</dd></div>{{end}}
+      {{- if $t.Cwd}}<div><dt>Project</dt><dd title="{{$t.Cwd}}">{{base $t.Cwd}}</dd></div>{{end}}
+      {{- if not $t.CreatedAt.IsZero}}<div><dt>Started</dt><dd><time datetime="{{iso $t.CreatedAt}}">{{date $t.CreatedAt}}</time></dd></div>{{end}}
+      <div><dt>Size</dt><dd>{{plural (len $t.Messages) "message"}} · {{plural $t.ToolCount "tool call"}}</dd></div>
+    </dl>
+
+    {{- if lt $t.Rev .LatestRev}}
+    <div class="notice">
+      <p><strong>You're viewing rev {{$t.Rev}}, an older revision.</strong> <a href="/t/{{$t.ID}}">See the latest (rev {{.LatestRev}})</a></p>
+    </div>
+    {{- end}}
+    {{- if .Preview}}
+    <div class="notice">
+      <p><strong>This is a local preview. Nothing has been uploaded.</strong>
+      It shows exactly what <code>openknow share</code> would send, after redaction.</p>
+      <p class="muted">Redaction catches common secret formats but can't catch everything. Prompts, tool output, file contents, paths and env values are included as you see them here.</p>
+    </div>
+    {{- end}}
+
+    {{- if .Findings}}
+    <details class="findings"{{if .Preview}} open{{end}}>
+      <summary><span class="count">{{len .Findings}}</span> {{if eq (len .Findings) 1}}secret{{else}}secrets{{end}} redacted before sharing</summary>
+      <ul>
+        {{- range .Findings}}
+        <li>
+          {{- if .Message}}<a href="#m{{.Message}}">{{.Location}}</a>{{else}}<span>{{.Location}}</span>{{end}}
+          <span class="f-label">{{.Label}}</span>
+          <code>{{.Snippet}}</code>
+        </li>
+        {{- end}}
+      </ul>
+    </details>
+    {{- else if .Preview}}
+    <p class="clean">No secrets detected.</p>
+    {{- end}}
+  </section>
+
+  <ol class="thread">
+    {{- range $i, $m := $t.Messages}}
+    {{- $n := add $i 1}}
+    <li class="msg {{$m.Role}}" id="m{{$n}}">
+      <div class="msg-head">
+        <span class="who">{{if eq $m.Role "user"}}User{{else}}Assistant{{end}}</span>
+        {{- if not $m.CreatedAt.IsZero}}<time datetime="{{iso $m.CreatedAt}}">{{date $m.CreatedAt}}</time>{{end}}
+        <a class="anchor" href="#m{{$n}}" title="Link to this message" data-copy-anchor>#{{$n}}</a>
+      </div>
+      {{- if $m.Text}}
+      <div class="prose{{if and (eq $m.Role "user") (isLong $m.Text)}} clamp{{end}}">{{markdown $m.Text}}</div>
+      {{- if and (eq $m.Role "user") (isLong $m.Text)}}<button class="more" type="button" data-expand>Show more</button>{{end}}
+      {{- end}}
+      {{- if $m.Tools}}
+      {{- $group := gt (len $m.Tools) 5}}
+      {{- if $group}}
+      <details class="tool-group">
+        <summary><span class="g-count">{{plural (len $m.Tools) "tool call"}}</span><span class="g-mix">{{toolMix $m.Tools}}</span><span class="chev" aria-hidden="true"></span></summary>
+      {{- end}}
+      <div class="tools">
+        {{- range $m.Tools}}
+        <details class="tool{{if .Error}} is-error{{end}}">
+          <summary>
+            <span class="status" aria-label="{{if .Error}}error{{else}}ok{{end}}"></span>
+            <span class="t-name">{{.Name}}</span>
+            <span class="t-arg">{{toolArg .}}</span>
+            <span class="t-meta">{{toolMeta .}}</span>
+            <span class="chev" aria-hidden="true"></span>
+          </summary>
+          <div class="tool-body">
+            {{- with toolCommand .}}
+            <pre class="cmd"><span class="prompt">$</span> {{plain .}}</pre>
+            {{- end}}
+            {{- with toolInput .}}
+            <div class="t-label">Input</div>
+            <pre>{{plain .}}</pre>
+            {{- end}}
+            {{- if .Output}}
+            <div class="t-label">{{if .Error}}Error{{else}}Output{{end}}</div>
+            <pre class="out">{{plain .Output}}</pre>
+            {{- end}}
+          </div>
+        </details>
+        {{- end}}
+      </div>
+      {{- if $group}}
+      </details>
+      {{- end}}
+      {{- end}}
+    </li>
+    {{- end}}
+  </ol>
+
+  {{- if not $t.Messages}}
+  <p class="empty">This session has no messages yet.</p>
+  {{- end}}
+</main>
+
+<footer class="foot">
+  <span>{{if .Preview}}Preview generated locally{{else}}Shared privately with OpenKnow{{end}} · redacted before sharing</span>
+  <span class="keys"><kbd>j</kbd><kbd>k</kbd> move · <kbd>e</kbd> expand tools</span>
+</footer>
+<div class="toast" role="status" aria-live="polite"></div>
+<script{{if .Nonce}} nonce="{{.Nonce}}"{{end}}>{{js}}</script>
+</body>
+</html>

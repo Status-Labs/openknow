@@ -1,0 +1,77 @@
+# Self-hosted OpenKnow. See docs/self-hosting.md.
+name: openknow-selfhost
+
+services:
+  app:
+    # Built from this checkout unless OPENKNOW_IMAGE names a published image.
+    image: ${OPENKNOW_IMAGE:-openknow-server:local}
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://openknow:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/openknow?sslmode=disable
+      OPENKNOW_BASE_URL: https://${OPENKNOW_DOMAIN:?set OPENKNOW_DOMAIN in .env}
+      OPENKNOW_ADDR: 0.0.0.0:8484
+      OPENKNOW_TRUST_PROXY: "1"
+    # Loopback only: the reverse proxy is the public entry point.
+    ports:
+      - "127.0.0.1:${OPENKNOW_PORT:-8484}:8484"
+    volumes:
+      - objects:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: openknow
+      POSTGRES_DB: openknow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U openknow -d openknow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Automatic HTTPS. Remove "caddy" from COMPOSE_PROFILES to use your own proxy.
+  caddy:
+    profiles: [caddy]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      OPENKNOW_DOMAIN: ${OPENKNOW_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+  # Used by backup.sh and restore.sh; never runs on its own.
+  tools:
+    profiles: [tools]
+    image: postgres:17-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: openknow
+      PGDATABASE: openknow
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - objects:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  objects:
+  caddy_data:
+  caddy_config:

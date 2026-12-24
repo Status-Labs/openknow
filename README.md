@@ -1,0 +1,131 @@
+# OpenKnow
+
+Share coding-agent sessions privately. `openknow` redacts a local OpenCode session and
+uploads it to a small Go server (`openknow-server`) that you host yourself. The server
+keeps it on local disk or in any S3-compatible bucket, and tracks it in Postgres. A
+friend signs in with a magic email link to read it. Nothing is public.
+
+**Status:** early but working: private sharing, roles, bots, grants, unshare and
+revisions. It reads OpenCode sessions today; a Claude Code adapter, search and a team
+dashboard are planned.
+
+**Hosting it:** see [`docs/self-hosting.md`](docs/self-hosting.md).
+
+## Develop
+
+```bash
+nix develop                # go, gopls, golangci-lint, sqlite, psql, caddy (or: direnv allow)
+go test ./...
+golangci-lint run ./...
+go build -o bin/openknow ./cmd/openknow
+```
+
+## Run locally
+
+```bash
+nix develop
+docker compose up -d --wait           # Postgres on 127.0.0.1:5433
+cp .env.example .env                  # stores traces in ./state; S3 is optional
+go build -o bin/ ./cmd/...
+
+./bin/openknow-server user add you@example.com --role admin
+./bin/openknow-server                               # http://localhost:8484
+```
+
+Locally there's no SMTP, so sign-in links are printed to the server log instead of
+emailed. Open http://localhost:8484, request a link for your address, and open the
+logged link. Then go to **API tokens**, create one, and:
+
+```bash
+./bin/openknow login http://localhost:8484          # paste the token
+./bin/openknow share --to friend@example.com        # newest session in this directory
+```
+
+Your friend opens the link and signs in with their email. Everyone without access gets
+a 404.
+
+### Who can see what
+
+| Role | Sees | Can share |
+|---|---|---|
+| `admin` | every trace owned by a member or admin, plus traces granted to them | yes; can also unshare anyone's trace |
+| `member` | the same as admin | yes |
+| `guest` | only traces granted to them with `--to` or `grant` | no |
+
+People who sign in for the first time become guests. Make someone a member with
+`openknow-server user add EMAIL --role member`, and see everyone with
+`openknow-server user list`.
+
+**Bots** are users that upload on their own, such as a CI job. They can't sign in on
+the web:
+
+```bash
+./bin/openknow-server user add ci-bot@example.com --bot   # prints an API token, once
+OPENKNOW_SERVER=https://… OPENKNOW_TOKEN=okt_… openknow share SESSION --yes
+```
+
+Every trace is tagged with the coding agent that produced it (`opencode` for now), so
+stats can be broken down by agent later. Each revision also stores small stats
+(message, tool and redaction counts, duration) for the future dashboard.
+
+### Tests
+
+```bash
+go test ./...                                        # unit tests
+docker exec openknow-postgres-1 psql -U openknow -c 'create database openknow_test'
+OPENKNOW_TEST_DATABASE_URL='postgres://openknow:openknow-dev-only@127.0.0.1:5433/openknow_test?sslmode=disable' \
+  go test -p 1 ./...                                 # + server integration tests (wipes openknow_test)
+```
+
+## Use
+
+```bash
+openknow list                       # recent OpenCode sessions; • marks this directory
+openknow share --dry-run            # newest session here: redact, then open a local preview
+openknow share ses_d7f6 --dry-run   # a specific session (id or unique prefix)
+```
+
+The dry run writes two files to `~/.cache/openknow/preview/`, both readable only by
+you (mode 0600):
+
+- `<session>.html` is the rendered page a reader would see.
+- `<session>.json` is the exact redacted payload that would be uploaded.
+
+Nothing leaves your machine.
+
+Redaction runs our own rules first: API keys, cloud and Tigris keys, tokens, JWTs,
+private keys, auth headers, URL credentials, and `*_SECRET=`-style env values. Then it
+runs the [gitleaks](https://github.com/gitleaks/gitleaks) default rule set (200+
+providers) as a broad net. It **can't catch everything**, so check the preview before
+sharing. The server runs the same checks again on every upload.
+
+Set `OPENCODE_DB` to read a different OpenCode database. The default is
+`~/.local/share/opencode/opencode.db`, which is opened read-only.
+
+Sharing again later uploads a new revision at the **same link**. Unchanged sessions
+upload nothing. Anyone you've already shared with sees the new messages, and the trace
+page has a revision picker for older ones.
+
+```bash
+openknow list                                   # "rev 2" = shared, "rev 2 *" = changed since
+openknow grant friend@example.com               # add a reader to this directory's newest share
+openknow grant LINK friend@example.com --revoke # remove one (LINK, trace id or session id)
+openknow unshare                                # permanent: every revision 404s for everyone
+openknow-server purge TRACE_ID                  # admin: delete the content from storage too
+```
+
+If a secret leaked, rotate it first, then unshare and purge.
+
+## Layout
+
+```text
+cmd/openknow/        CLI
+cmd/openknow-server/ server: serve, migrate, user, purge
+deploy/              self-hosting: Compose, Caddy, backup and restore
+internal/api/        REST types + client
+internal/server/     API, magic-link auth, pages, Postgres, disk + S3 storage
+internal/trace/      normalized trace format + content hash
+internal/opencode/   OpenCode SQLite reader
+internal/redact/     secret redaction (shared by CLI and server)
+internal/render/     trace page (html/template + embedded CSS/JS)
+```

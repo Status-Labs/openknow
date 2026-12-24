@@ -1,0 +1,642 @@
+package server
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Status-Labs/openknow/internal/api"
+	"github.com/Status-Labs/openknow/internal/trace"
+)
+
+// Integration tests need Postgres. With docker compose running:
+//
+//	OPENKNOW_TEST_DATABASE_URL=postgres://openknow:openknow-dev-only@127.0.0.1:5433/openknow_test?sslmode=disable go test ./internal/server/
+//
+// The test database is wiped on every run.
+
+type captureMailer struct {
+	mu    sync.Mutex
+	links map[string]string
+}
+
+func (m *captureMailer) SendLoginLink(_ context.Context, to, link string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.links[to] = link
+	return nil
+}
+
+func (m *captureMailer) take(to string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l := m.links[to]
+	delete(m.links, to)
+	return l
+}
+
+type env struct {
+	t       *testing.T
+	ts      *httptest.Server
+	db      *DB
+	objects *MemObjects
+	mail    *captureMailer
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	dsn := os.Getenv("OPENKNOW_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set OPENKNOW_TEST_DATABASE_URL to run server integration tests")
+	}
+	ctx := context.Background()
+	db, err := OpenDB(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewUnstartedServer(nil)
+	ts.Start()
+	base, _ := url.Parse(ts.URL)
+	e := &env{t: t, ts: ts, db: db, objects: NewMemObjects(), mail: &captureMailer{links: map[string]string{}}}
+	s := New(Config{BaseURL: base}, db, e.objects, e.mail, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ts.Config.Handler = s.Handler()
+	t.Cleanup(func() { ts.Close(); db.Close() })
+	return e
+}
+
+// member creates a member with an API token and returns a client.
+func (e *env) member(email string) *api.Client {
+	e.t.Helper()
+	ctx := context.Background()
+	if err := e.db.SetUserRole(ctx, email, RoleMember); err != nil {
+		e.t.Fatal(err)
+	}
+	return e.tokenClient(email)
+}
+
+func (e *env) tokenClient(email string) *api.Client {
+	e.t.Helper()
+	token := apiTokenPrefix + randomToken(32)
+	if err := e.db.CreateAPIToken(context.Background(), hashToken(token), randomToken(9), email, "test"); err != nil {
+		e.t.Fatal(err)
+	}
+	return api.NewClient(e.ts.URL, token)
+}
+
+// browser is a cookie-carrying client that doesn't follow redirects and sends
+// a same-origin Origin header on POSTs.
+type browser struct {
+	e *env
+	c *http.Client
+}
+
+func (e *env) browser() *browser {
+	jar, _ := cookiejar.New(nil)
+	return &browser{e: e, c: &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}}
+}
+
+func (b *browser) get(path string) (int, string, http.Header) {
+	b.e.t.Helper()
+	resp, err := b.c.Get(b.e.ts.URL + path)
+	if err != nil {
+		b.e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body), resp.Header
+}
+
+func (b *browser) post(path string, form url.Values, origin string) (int, string, http.Header) {
+	b.e.t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, b.e.ts.URL+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if origin == "" {
+		origin = b.e.ts.URL
+	}
+	req.Header.Set("Origin", origin)
+	resp, err := b.c.Do(req)
+	if err != nil {
+		b.e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body), resp.Header
+}
+
+// signIn runs the full magic-link flow for email.
+func (b *browser) signIn(email, next string) {
+	b.e.t.Helper()
+	if code, body, _ := b.post("/login", url.Values{"email": {email}, "next": {next}}, ""); code != 200 || !strings.Contains(body, "Check your email") {
+		b.e.t.Fatalf("login: %d\n%s", code, body)
+	}
+	link := b.e.mail.take(email)
+	if link == "" {
+		b.e.t.Fatalf("no sign-in link sent to %s", email)
+	}
+	u, _ := url.Parse(link)
+	code, body, _ := b.get(u.RequestURI())
+	if code != 200 || !strings.Contains(body, "Continue as "+email) {
+		b.e.t.Fatalf("confirm page: %d\n%s", code, body)
+	}
+	q := u.Query()
+	code, _, h := b.post("/auth", url.Values{"token": {q.Get("token")}, "next": {q.Get("next")}}, "")
+	if code != http.StatusSeeOther {
+		b.e.t.Fatalf("auth: %d", code)
+	}
+	if want := next; want != "" && h.Get("Location") != want {
+		b.e.t.Fatalf("redirected to %q, want %q", h.Get("Location"), want)
+	}
+}
+
+func sampleTrace(session string, texts ...string) *trace.Trace {
+	t := &trace.Trace{
+		SchemaVersion: trace.SchemaVersion, Agent: "opencode", SessionID: session,
+		Title: "Demo " + session, Cwd: "/repo", Model: "prov/m",
+		CreatedAt: time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC),
+	}
+	for _, s := range texts {
+		t.Messages = append(t.Messages, trace.Message{Role: trace.RoleUser, Text: s})
+	}
+	return t
+}
+
+func TestShareAndViewFlow(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	owner := e.member("owner@example.com")
+
+	// First share creates rev 1 and grants a friend.
+	res, err := owner.Upload(ctx, &api.UploadRequest{
+		Trace: sampleTrace("ses_1", "hello", "how do I deploy?"), Grants: []string{"Friend@Example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Created || res.Rev != 1 || res.Unchanged || len(res.Grants) != 1 || res.Grants[0] != "friend@example.com" {
+		t.Fatalf("first upload: %+v", res)
+	}
+	if !strings.HasSuffix(res.URL, "/t/"+res.ID) || e.objects.Len() != 1 {
+		t.Fatalf("url %q, objects %d", res.URL, e.objects.Len())
+	}
+
+	// Same content: no new revision, but new grants still apply.
+	again, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_1", "hello", "how do I deploy?"), Grants: []string{"second@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Created || !again.Unchanged || again.Rev != 1 || again.ID != res.ID || len(again.Grants) != 2 || e.objects.Len() != 1 {
+		t.Fatalf("unchanged upload: %+v (objects %d)", again, e.objects.Len())
+	}
+
+	// More chatting: rev 2 at the same id.
+	more, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_1", "hello", "how do I deploy?", "thanks!")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if more.Rev != 2 || more.ID != res.ID || more.Unchanged || e.objects.Len() != 2 {
+		t.Fatalf("second revision: %+v", more)
+	}
+
+	path := "/t/" + res.ID
+
+	// Signed out: redirected to login with next.
+	anon := e.browser()
+	if code, _, h := anon.get(path); code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "/login?next=") {
+		t.Fatalf("anonymous view: %d %v", code, h.Get("Location"))
+	}
+
+	// Friend signs in via magic link and lands on the trace.
+	friend := e.browser()
+	friend.signIn("friend@example.com", path)
+	code, body, h := friend.get(path)
+	if code != 200 || !strings.Contains(body, "Demo ses_1") || !strings.Contains(body, "thanks!") {
+		t.Fatalf("friend view: %d\n%s", code, body)
+	}
+	if !strings.Contains(h.Get("Content-Security-Policy"), "nonce-") || h.Get("Cache-Control") != "private, no-store" {
+		t.Errorf("security headers: %v", h)
+	}
+	if code, body, _ := friend.get(path + "?rev=1"); code != 200 || strings.Contains(body, "thanks!") {
+		t.Errorf("rev 1 should be the old content: %d", code)
+	}
+	if code, _, _ := friend.get(path + "?rev=3"); code != 404 {
+		t.Errorf("nonexistent rev: %d", code)
+	}
+	if code, body, _ := friend.get("/"); code != 200 || !strings.Contains(body, "owner@example.com") {
+		t.Errorf("home list: %d", code)
+	}
+
+	// A stranger who signs up as a guest can't see it, and gets 404, not 403.
+	if err := e.db.EnsureGuest(ctx, "stranger@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	stranger := e.browser()
+	stranger.signIn("stranger@example.com", "")
+	if code, body, _ := stranger.get(path); code != 404 || strings.Contains(body, "Demo ses_1") {
+		t.Fatalf("stranger view: %d", code)
+	}
+
+	// The owner can view their own trace without a grant.
+	ob := e.browser()
+	ob.signIn("owner@example.com", path)
+	if code, _, _ := ob.get(path); code != 200 {
+		t.Fatalf("owner view: %d", code)
+	}
+}
+
+func TestLoginDoesNotRevealAccounts(t *testing.T) {
+	e := setup(t)
+	b := e.browser()
+	code, body, _ := b.post("/login", url.Values{"email": {"nobody@example.com"}}, "")
+	if code != 200 || !strings.Contains(body, "Check your email") {
+		t.Fatalf("unknown email should look the same: %d", code)
+	}
+	if e.mail.take("nobody@example.com") != "" {
+		t.Fatal("no link should be sent to unknown emails")
+	}
+	if code, _, _ := b.post("/login", url.Values{"email": {"not-an-email"}}, ""); code != http.StatusUnprocessableEntity {
+		t.Errorf("invalid email: %d", code)
+	}
+}
+
+func TestMagicLinkIsSingleUse(t *testing.T) {
+	e := setup(t)
+	if err := e.db.SetUserRole(context.Background(), "a@example.com", RoleGuest); err != nil {
+		t.Fatal(err)
+	}
+	b := e.browser()
+	b.post("/login", url.Values{"email": {"a@example.com"}}, "")
+	u, _ := url.Parse(e.mail.take("a@example.com"))
+	token := u.Query().Get("token")
+
+	// Concurrent use: exactly one succeeds.
+	var wg sync.WaitGroup
+	codes := make(chan int, 5)
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			code, _, _ := e.browser().post("/auth", url.Values{"token": {token}}, "")
+			codes <- code
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	ok := 0
+	for c := range codes {
+		if c == http.StatusSeeOther {
+			ok++
+		} else if c != http.StatusGone {
+			t.Errorf("unexpected status %d", c)
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("token used %d times, want exactly 1", ok)
+	}
+	if code, body, _ := b.get(u.RequestURI()); code != http.StatusGone || !strings.Contains(body, "expired") {
+		t.Errorf("used link should show expired: %d", code)
+	}
+}
+
+func TestUploadRules(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	owner := e.member("owner@example.com")
+
+	// Server-side redaction backstop.
+	leaky := sampleTrace("ses_leak", "key: sk-"+"proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789")
+	_, err := owner.Upload(ctx, &api.UploadRequest{Trace: leaky})
+	if !api.IsStatus(err, http.StatusUnprocessableEntity) || e.objects.Len() != 0 {
+		t.Fatalf("unredacted upload: %v", err)
+	}
+
+	// Readers can't upload, even with a token.
+	if err := e.db.EnsureGuest(ctx, "reader@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.tokenClient("reader@example.com").Upload(ctx, &api.UploadRequest{Trace: sampleTrace("s", "x")}); !api.IsStatus(err, http.StatusForbidden) {
+		t.Fatalf("reader upload: %v", err)
+	}
+
+	// Bad tokens and bad input.
+	if _, err := api.NewClient(e.ts.URL, "okt_nope").Me(ctx); !api.IsStatus(err, http.StatusUnauthorized) {
+		t.Fatalf("bad token: %v", err)
+	}
+	bad := sampleTrace("s", "x")
+	bad.SchemaVersion = 99
+	if _, err := owner.Upload(ctx, &api.UploadRequest{Trace: bad}); !api.IsStatus(err, http.StatusBadRequest) {
+		t.Fatalf("bad schema: %v", err)
+	}
+	if _, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("s", "x"), Grants: []string{"x\r\nBcc: evil@example.com"}}); !api.IsStatus(err, http.StatusBadRequest) {
+		t.Fatalf("header-injection grant: %v", err)
+	}
+
+	// Two owners can share the same session id independently.
+	other := e.member("other@example.com")
+	a, _ := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_same", "a")})
+	b, _ := other.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_same", "a")})
+	if a == nil || b == nil || a.ID == b.ID {
+		t.Fatalf("separate owners should get separate traces: %+v %+v", a, b)
+	}
+}
+
+func TestConcurrentUploadsGetDistinctRevisions(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	owner := e.member("owner@example.com")
+	var wg sync.WaitGroup
+	revs := make(chan int, 6)
+	for i := 0; i < 6; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			res, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_c", strings.Repeat("x", i+1))})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			revs <- res.Rev
+		}(i)
+	}
+	wg.Wait()
+	close(revs)
+	seen := map[int]bool{}
+	for r := range revs {
+		if seen[r] {
+			t.Errorf("duplicate revision %d", r)
+		}
+		seen[r] = true
+	}
+	if len(seen) != 6 || e.objects.Len() != 6 {
+		t.Fatalf("want 6 distinct revisions, got %v (objects %d)", seen, e.objects.Len())
+	}
+}
+
+func TestCrossSitePostsAreBlocked(t *testing.T) {
+	e := setup(t)
+	b := e.browser()
+	if code, _, _ := b.post("/login", url.Values{"email": {"a@example.com"}}, "https://evil.example"); code != http.StatusForbidden {
+		t.Fatalf("cross-site login post: %d", code)
+	}
+}
+
+func TestTokensPage(t *testing.T) {
+	e := setup(t)
+	if err := e.db.SetUserRole(context.Background(), "up@example.com", RoleMember); err != nil {
+		t.Fatal(err)
+	}
+	b := e.browser()
+	b.signIn("up@example.com", "")
+	_, body, _ := b.get("/settings/tokens")
+	csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(body)
+	if csrf == nil {
+		t.Fatal("no csrf token on page")
+	}
+	// Missing CSRF is rejected.
+	if code, _, _ := b.post("/settings/tokens", url.Values{"name": {"laptop"}}, ""); code != http.StatusForbidden {
+		t.Fatalf("post without csrf: %d", code)
+	}
+	code, body, _ := b.post("/settings/tokens", url.Values{"name": {"laptop"}, "csrf": {csrf[1]}}, "")
+	tok := regexp.MustCompile(`okt_[A-Za-z0-9_-]+`).FindString(body)
+	if code != 200 || tok == "" {
+		t.Fatalf("create token: %d", code)
+	}
+	me, err := api.NewClient(e.ts.URL, tok).Me(context.Background())
+	if err != nil || me.Email != "up@example.com" || me.Role != RoleMember {
+		t.Fatalf("token should work: %+v %v", me, err)
+	}
+}
+
+func TestTeamVisibility(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	alice := e.member("alice@example.com")
+	res, err := alice.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_team", "team secret plan")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/t/" + res.ID
+
+	// Another member and an admin see it without a grant.
+	e.member("bob@example.com")
+	if err := e.db.SetUserRole(ctx, "root@example.com", RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []string{"bob@example.com", "root@example.com"} {
+		b := e.browser()
+		b.signIn(who, "")
+		if code, _, _ := b.get(path); code != 200 {
+			t.Errorf("%s view: %d", who, code)
+		}
+		if _, body, _ := b.get("/"); !strings.Contains(body, "Demo ses_team") {
+			t.Errorf("%s home doesn't list the team trace", who)
+		}
+	}
+
+	// A guest doesn't, until granted.
+	if err := e.db.EnsureGuest(ctx, "guest@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	g := e.browser()
+	g.signIn("guest@example.com", "")
+	if code, _, _ := g.get(path); code != 404 {
+		t.Fatalf("guest view before grant: %d", code)
+	}
+	if _, err := alice.Grants(ctx, res.ID, &api.GrantsRequest{Add: []string{"guest@example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body, _ := g.get("/"); code != 200 || !strings.Contains(body, "Shared with you") {
+		t.Errorf("guest home after grant: %d", code)
+	}
+	if code, _, _ := g.get(path); code != 200 {
+		t.Fatalf("guest view after grant: %d", code)
+	}
+
+	// Demoting the owner to guest hides their traces from the team.
+	if err := e.db.SetUserRole(ctx, "alice@example.com", RoleGuest); err != nil {
+		t.Fatal(err)
+	}
+	b := e.browser()
+	b.signIn("bob@example.com", "")
+	if code, _, _ := b.get(path); code != 404 {
+		t.Errorf("member view of a guest's trace: %d", code)
+	}
+
+	// Guests can't upload.
+	if _, err := alice.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_x", "hi")}); !api.IsStatus(err, http.StatusForbidden) {
+		t.Errorf("guest upload: %v", err)
+	}
+}
+
+func TestBots(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if err := e.db.SetUser(ctx, "ci-bot@example.com", RoleMember, KindBot); err != nil {
+		t.Fatal(err)
+	}
+	token, err := NewAPIToken(ctx, e.db, "ci-bot@example.com", "bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot := api.NewClient(e.ts.URL, token)
+	me, err := bot.Me(ctx)
+	if err != nil || me.Kind != KindBot || me.Role != RoleMember {
+		t.Fatalf("me: %+v %v", me, err)
+	}
+	res, err := bot.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_bot", "nightly run")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Bots never get sign-in links.
+	e.browser().post("/login", url.Values{"email": {"ci-bot@example.com"}}, "")
+	if e.mail.take("ci-bot@example.com") != "" {
+		t.Error("a sign-in link was sent to a bot")
+	}
+
+	// Members see bot traces, with a badge.
+	e.member("m@example.com")
+	b := e.browser()
+	b.signIn("m@example.com", "")
+	if _, body, _ := b.get("/"); !strings.Contains(body, "chip-bot") {
+		t.Error("home doesn't mark the bot trace")
+	}
+	if code, _, _ := b.get("/t/" + res.ID); code != 200 {
+		t.Errorf("member view of bot trace: %d", code)
+	}
+}
+
+func TestUnknownAgentRejected(t *testing.T) {
+	e := setup(t)
+	tr := sampleTrace("ses_a", "hi")
+	tr.Agent = "mystery"
+	if _, err := e.member("o@example.com").Upload(context.Background(), &api.UploadRequest{Trace: tr}); !api.IsStatus(err, http.StatusBadRequest) {
+		t.Fatalf("unknown agent: %v", err)
+	}
+}
+
+func TestGrantsAndUnshare(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	owner := e.member("owner@example.com")
+	other := e.member("other@example.com")
+	res, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_g", "hi"), Grants: []string{"a@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Lookup by session.
+	list, err := owner.MyTraces(ctx, "opencode", "ses_g")
+	if err != nil || len(list) != 1 || list[0].ID != res.ID || list[0].Rev != 1 || len(list[0].Grants) != 1 {
+		t.Fatalf("my traces: %+v %v", list, err)
+	}
+	if l, _ := other.MyTraces(ctx, "", ""); len(l) != 0 {
+		t.Errorf("other member sees %d of my traces in their own list", len(l))
+	}
+
+	grants, err := owner.Grants(ctx, res.ID, &api.GrantsRequest{Add: []string{"B@example.com"}, Remove: []string{"a@example.com"}})
+	if err != nil || strings.Join(grants, ",") != "b@example.com" {
+		t.Fatalf("grants: %v %v", grants, err)
+	}
+	// Revoked reader loses access.
+	a := e.browser()
+	if err := e.db.EnsureGuest(ctx, "a@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	a.signIn("a@example.com", "")
+	if code, _, _ := a.get("/t/" + res.ID); code != 404 {
+		t.Errorf("revoked reader: %d", code)
+	}
+
+	// Only the owner manages grants or unshares; others get 404.
+	if _, err := other.Grants(ctx, res.ID, &api.GrantsRequest{Add: []string{"x@example.com"}}); !api.IsStatus(err, http.StatusNotFound) {
+		t.Errorf("non-owner grant: %v", err)
+	}
+	if err := other.Unshare(ctx, res.ID); !api.IsStatus(err, http.StatusNotFound) {
+		t.Errorf("non-owner unshare: %v", err)
+	}
+
+	if err := owner.Unshare(ctx, res.ID); err != nil {
+		t.Fatal(err)
+	}
+	ob := e.browser()
+	ob.signIn("owner@example.com", "")
+	if code, _, _ := ob.get("/t/" + res.ID); code != 404 {
+		t.Errorf("unshared trace: %d", code)
+	}
+	if _, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_g", "hi", "more")}); !api.IsStatus(err, http.StatusConflict) {
+		t.Errorf("re-upload after unshare: %v", err)
+	}
+	if _, err := owner.Grants(ctx, res.ID, &api.GrantsRequest{Add: []string{"x@example.com"}}); !api.IsStatus(err, http.StatusConflict) {
+		t.Errorf("grant after unshare: %v", err)
+	}
+	if l, _ := owner.MyTraces(ctx, "opencode", "ses_g"); len(l) != 1 || !l[0].Unshared {
+		t.Errorf("unshared listing: %+v", l)
+	}
+}
+
+func TestPurge(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	owner := e.member("owner@example.com")
+	res, _ := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_p", "oops")})
+	if _, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_p", "oops", "more")}); err != nil {
+		t.Fatal(err)
+	}
+	if e.objects.Len() != 2 {
+		t.Fatalf("objects before purge: %d", e.objects.Len())
+	}
+	n, err := PurgeTrace(ctx, e.db, e.objects, res.ID)
+	if err != nil || n != 2 || e.objects.Len() != 0 {
+		t.Fatalf("purge: n=%d err=%v objects=%d", n, err, e.objects.Len())
+	}
+	if _, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_p", "oops")}); !api.IsStatus(err, http.StatusConflict) {
+		t.Errorf("re-upload after purge: %v", err)
+	}
+	if _, err := PurgeTrace(ctx, e.db, e.objects, "nope"); err == nil {
+		t.Error("purging a missing trace should fail")
+	}
+}
+
+func TestRevisionPicker(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	owner := e.member("owner@example.com")
+	res, _ := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_r", "one")})
+	if _, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_r", "one", "two")}); err != nil {
+		t.Fatal(err)
+	}
+	b := e.browser()
+	b.signIn("owner@example.com", "")
+	_, body, _ := b.get("/t/" + res.ID)
+	if !strings.Contains(body, `?rev=1"`) || !strings.Contains(body, "rev 2") {
+		t.Errorf("picker missing")
+	}
+	_, body, _ = b.get("/t/" + res.ID + "?rev=1")
+	if !strings.Contains(body, "an older revision") {
+		t.Errorf("old revision notice missing")
+	}
+
+	// Stats were recorded.
+	var calls int
+	if err := e.db.pool.QueryRow(ctx, `SELECT (stats->>'user_messages')::int FROM revisions WHERE trace_id = $1 AND rev = 2`, res.ID).Scan(&calls); err != nil || calls != 2 {
+		t.Errorf("stats: %d %v", calls, err)
+	}
+}

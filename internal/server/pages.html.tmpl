@@ -1,0 +1,189 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}} · OpenKnow</title>
+<style nonce="{{.Nonce}}">{{.CSS}}</style>
+</head>
+<body class="app">
+<header class="bar">
+  <div class="bar-inner">
+    <a class="brand" href="/"><span class="dot"></span>OpenKnow</a>
+    <div class="bar-title"></div>
+    <div class="bar-actions">
+      {{- with .Session}}
+      <details class="menu">
+        <summary class="avatar" title="{{.Email}}">{{slice .Email 0 1}}</summary>
+        <div class="menu-pop">
+          <div class="menu-who">{{.Email}}</div>
+          <a href="/">Traces</a>
+          <a href="/settings/tokens">API tokens</a>
+          <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
+        </div>
+      </details>
+      {{- end}}
+    </div>
+  </div>
+</header>
+<main class="{{if .Wide}}wide{{else}}narrow{{end}}">
+{{template "body" .}}
+</main>
+<script nonce="{{.Nonce}}">
+(() => {
+  const fmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+  for (const el of document.querySelectorAll("time[datetime]")) {
+    const d = new Date(el.getAttribute("datetime"));
+    if (!isNaN(d)) { el.title = d.toISOString(); el.textContent = fmt.format(d); }
+  }
+})();
+</script>
+</body>
+</html>{{end}}
+
+{{define "login-body"}}
+<section class="card">
+  <h1>Sign in to OpenKnow</h1>
+  <p class="lede">We'll email you a link that signs you in, so there's no password to remember.</p>
+  {{- if .Error}}<p class="alert" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/login" class="stack">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required autofocus value="{{.Email}}" placeholder="you@example.com">
+    <button class="btn-primary" type="submit">Email me a sign-in link</button>
+  </form>
+  <p class="fine">You can only sign in if someone has shared a trace with you.</p>
+</section>
+{{end}}
+
+{{define "sent-body"}}
+<section class="card center">
+  <div class="icon-mail" aria-hidden="true"></div>
+  <h1>Check your email</h1>
+  <p class="lede">If <strong>{{.Email}}</strong> has access to OpenKnow, a sign-in link is on its way. It works once and expires in 15 minutes.</p>
+  <p class="fine">Nothing arrived? Check spam, or <a href="/login">try a different address</a>.</p>
+</section>
+{{end}}
+
+{{define "confirm-body"}}
+<section class="card center">
+  <h1>Continue as {{.Email}}?</h1>
+  <p class="lede">You're one click away from signing in.</p>
+  <form method="post" action="/auth" class="stack">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="next" value="{{.Next}}">
+    <button class="btn-primary" type="submit" autofocus>Sign in</button>
+  </form>
+  <p class="fine">Not you? Just close this tab.</p>
+</section>
+{{end}}
+
+{{define "expired-body"}}
+<section class="card center">
+  <h1>This link has expired</h1>
+  <p class="lede">Sign-in links work once and only for 15 minutes. Request a fresh one and you'll be right in.</p>
+  <a class="btn-primary" href="/login{{if ne .Next "/"}}?next={{.Next}}{{end}}">Send a new link</a>
+</section>
+{{end}}
+
+{{define "home-body"}}
+<section class="page-head">
+  <h1>Traces</h1>
+  <p class="lede">{{if .Team}}Sessions shared by you and the rest of the team, plus any shared with you directly.{{else}}Sessions people have shared with you.{{end}}</p>
+</section>
+{{- if .Traces}}
+<ul class="trace-list">
+  {{- range .Traces}}
+  <li>
+    <a href="/t/{{.ID}}">
+      <span class="tl-title">{{.Title}}</span>
+      <span class="tl-meta">
+        {{- if eq .OwnerEmail $.Session.Email}}<span class="chip chip-own">Yours</span>{{else}}<span class="chip">{{.OwnerEmail}}</span>{{end}}
+        {{- if eq .OwnerKind "bot"}}<span class="chip chip-bot">bot</span>{{end}}
+        {{- if .Granted}}<span class="chip chip-granted">Shared with you</span>{{end}}
+        <span>{{.Agent}}</span><span>{{.Messages}} messages</span>{{if .Tools}}<span>{{.Tools}} tool calls</span>{{end}}<span>rev {{.CurrentRev}}</span>
+        <time datetime="{{iso .UpdatedAt}}">{{date .UpdatedAt}}</time>
+      </span>
+    </a>
+  </li>
+  {{- end}}
+</ul>
+{{- else}}
+<section class="card empty-state">
+  <h2>Nothing here yet</h2>
+  {{- if .CanUpload}}
+  <p>Share your first session from a terminal:</p>
+  <pre class="snippet">openknow login {{.ServerURL}}
+openknow share --to friend@example.com</pre>
+  <p class="fine">You'll need an <a href="/settings/tokens">API token</a> for <code>openknow login</code>.</p>
+  {{- else}}
+  <p>When someone shares a session with <strong>{{.Session.Email}}</strong>, it will show up here.</p>
+  {{- end}}
+</section>
+{{- end}}
+{{end}}
+
+{{define "tokens-body"}}
+<section class="page-head">
+  <h1>API tokens</h1>
+  <p class="lede">Tokens let the <code>openknow</code> CLI share sessions as you. Treat them like passwords.</p>
+</section>
+{{- if .Error}}<p class="alert" role="alert">{{.Error}}</p>{{end}}
+{{- if .NewToken}}
+<section class="card token-new">
+  <h2>Your new token</h2>
+  <p>Copy it now. You won't be able to see it again.</p>
+  <pre class="snippet" id="new-token">{{.NewToken}}</pre>
+  <p class="fine">Then run <code>openknow login {{.ServerURL}}</code> and paste it when asked.</p>
+</section>
+{{- end}}
+{{- if .CanUpload}}
+<section class="card">
+  <form method="post" action="/settings/tokens" class="inline-form">
+    <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
+    <label for="name" class="sr-only">Token name</label>
+    <input id="name" name="name" maxlength="60" placeholder="Name, e.g. laptop" autocomplete="off">
+    <button class="btn-primary" type="submit">Create token</button>
+  </form>
+  {{- if .Tokens}}
+  <ul class="token-list">
+    {{- range .Tokens}}
+    <li>
+      <div><strong>{{.Name}}</strong>
+        <span class="fine">created <time datetime="{{iso .CreatedAt}}">{{date .CreatedAt}}</time> ·
+        {{with .LastUsedAt}}last used <time datetime="{{iso .}}">{{date .}}</time>{{else}}never used{{end}}</span></div>
+      <form method="post" action="/settings/tokens/{{.ID}}/revoke">
+        <input type="hidden" name="csrf" value="{{$.Session.CSRF}}">
+        <button class="btn-quiet" type="submit">Revoke</button>
+      </form>
+    </li>
+    {{- end}}
+  </ul>
+  {{- else}}
+  <p class="fine">No tokens yet.</p>
+  {{- end}}
+</section>
+{{- else}}
+<section class="card empty-state">
+  <h2>Sharing is invite-only</h2>
+  <p>You can read sessions shared with you. To share your own, ask the admin to make <strong>{{.Session.Email}}</strong> an uploader.</p>
+</section>
+{{- end}}
+{{end}}
+
+{{define "error-body"}}
+<section class="card center">
+  <div class="code">{{.Status}}</div>
+  <h1>{{.Heading}}</h1>
+  <p class="lede">{{.Message}}</p>
+  <div class="actions">
+    {{- if .Session}}<a class="btn-primary" href="/">Go to your traces</a>{{else}}<a class="btn-primary" href="/login{{if .Next}}?next={{.Next}}{{end}}">Sign in</a>{{end}}
+  </div>
+  {{- if and (eq .Status 404) .Session}}
+  <form class="fine" method="post" action="/logout">Signed in as {{.Session.Email}}. If someone shared this with a different address,
+    <input type="hidden" name="csrf" value="{{.Session.CSRF}}"><button class="link" type="submit">sign out</button> and use that one.</form>
+  {{- end}}
+</section>
+{{end}}
