@@ -143,11 +143,12 @@ h1, h2, h3, h4 { font-weight: 600; }
 .anchor:hover, .msg.current .anchor { color: var(--foreground); }
 
 /* Prose (rendered markdown) */
-.prose { overflow-wrap: anywhere; }
+/* Traces are long reads, so messages are larger than the 14px used elsewhere. */
+.prose { font-size: 16px; overflow-wrap: anywhere; }
 .prose > :first-child { margin-top: 0; }
 .prose p, .prose ul, .prose ol, .prose pre, .prose table, .prose blockquote { margin: 0 0 12px; }
 .prose h1, .prose h2, .prose h3, .prose h4 { line-height: 1.3; letter-spacing: -0.01em; margin: 24px 0 8px; }
-.prose h1 { font-size: 20px; } .prose h2 { font-size: 18px; } .prose h3, .prose h4 { font-size: 16px; }
+.prose h1 { font-size: 22px; } .prose h2 { font-size: 20px; } .prose h3, .prose h4 { font-size: 17px; }
 .prose ul, .prose ol { padding-left: 22px; }
 .prose li + li { margin-top: 3px; }
 .prose blockquote { border-left: 1px solid var(--border-strong); padding-left: 14px; color: var(--muted); }
@@ -160,7 +161,7 @@ h1, h2, h3, h4 { font-weight: 600; }
   border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; overflow-x: auto;
 }
 .user .prose pre, .tool-body pre { background: var(--background); }
-.prose table { border-collapse: collapse; display: block; overflow-x: auto; }
+.prose table { font-size: 14px; border-collapse: collapse; display: block; overflow-x: auto; }
 .prose th, .prose td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
 .prose th { background: var(--subtle); font-weight: 600; }
 .prose img { max-width: 100%; }
