@@ -54,6 +54,9 @@ summary::-webkit-details-marker { display: none; }
 }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: -0.01em; text-decoration: none; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--logo); }
+.bar-nav { display: flex; align-items: center; gap: 16px; }
+.bar-nav a { display: inline-flex; align-items: center; min-height: 32px; color: var(--muted); text-decoration: none; }
+.bar-nav a:hover, .bar-nav a[aria-current] { color: var(--foreground); }
 .bar-title {
   flex: 1; min-width: 0; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -240,6 +243,8 @@ kbd { font-size: 11px; border: 1px solid var(--border-strong); border-radius: va
   .bar-inner { gap: 8px; }
   .bar .brand, .btn, .btn-primary, .pill-btn, .more, .theme button, .menu-pop a, .menu-pop button,
   .tool > summary, .tool-group > summary, .findings summary { min-height: 44px; }
+  .bar-nav a { min-height: 44px; }
+  body:not(.app) .bar-nav { display: none; } /* no room on a trace; the account menu has the links */
   .bar .btn, .bar .pill-btn { padding: 0 8px; letter-spacing: 0; }
   /* Menus span the bar: next to their button they could run off the screen. */
   .menu { position: static; }

@@ -80,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Web (cookie session).
 	mux.HandleFunc("GET /{$}", s.withSession(s.handleHome))
+	mux.HandleFunc("GET /docs", s.withSession(s.handleDocs))
 	mux.HandleFunc("GET /login", s.withSession(s.handleLoginForm))
 	mux.HandleFunc("POST /login", s.withSession(s.handleLoginSubmit))
 	mux.HandleFunc("GET /auth", s.withSession(s.handleAuthConfirm))

@@ -18,6 +18,9 @@ import (
 //go:embed pages.html.tmpl
 var pagesTmpl string
 
+//go:embed docs.html.tmpl
+var docsTmpl string
+
 //go:embed pages.css
 var pagesCSS string
 
@@ -54,9 +57,9 @@ func newPages() *pages {
 		"themeJS":     render.ThemeJS,
 		"themePicker": render.ThemePicker,
 	}
-	base := template.Must(template.New("pages").Funcs(funcs).Parse(pagesTmpl))
+	base := template.Must(template.New("pages").Funcs(funcs).Parse(pagesTmpl + docsTmpl))
 	p := &pages{byName: map[string]*template.Template{}}
-	for _, name := range []string{"login", "sent", "confirm", "expired", "home", "tokens", "error"} {
+	for _, name := range []string{"login", "sent", "confirm", "expired", "home", "tokens", "docs", "error"} {
 		t := template.Must(base.Clone())
 		template.Must(t.New("body").Parse(`{{template "` + name + `-body" .}}`))
 		p.byName[name] = t
@@ -108,6 +111,14 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request, sess *sessio
 	s.render(w, r, http.StatusOK, "home", pageData{
 		Title: "Traces", Wide: true, Session: sess, Traces: traces,
 		CanUpload: canUpload(sess.Role), Team: isTeam(sess.Role), ServerURL: s.cfg.BaseURL.String(),
+	})
+}
+
+// handleDocs shows the user guide. It is public, so it must not depend on
+// anything private.
+func (s *Server) handleDocs(w http.ResponseWriter, r *http.Request, sess *session) {
+	s.render(w, r, http.StatusOK, "docs", pageData{
+		Title: "Docs", Wide: true, Session: sess, ServerURL: s.cfg.BaseURL.String(),
 	})
 }
 

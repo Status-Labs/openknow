@@ -14,6 +14,10 @@
 <header class="bar">
   <div class="bar-inner">
     <a class="brand" href="/"><span class="dot"></span>OpenKnow</a>
+    <nav class="bar-nav" aria-label="Main">
+      {{- if .Session}}<a href="/"{{if eq .Title "Traces"}} aria-current="page"{{end}}>Traces</a>{{end}}
+      <a href="/docs"{{if eq .Title "Docs"}} aria-current="page"{{end}}>Docs</a>
+    </nav>
     <div class="bar-title"></div>
     <div class="bar-actions">
       {{- with .Session}}
@@ -23,9 +27,11 @@
           <div class="menu-who">{{.Email}}</div>
           <a href="/"{{if eq $.Title "Traces"}} aria-current="page"{{end}}>Traces</a>
           <a href="/settings/tokens"{{if eq $.Title "API tokens"}} aria-current="page"{{end}}>API tokens</a>
+          <a href="/docs"{{if eq $.Title "Docs"}} aria-current="page"{{end}}>Docs</a>
           <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
         </div>
       </details>
+      {{- else}}{{if eq .Title "Docs"}}<a class="btn" href="/login">Sign in</a>{{end}}
       {{- end}}
     </div>
   </div>
@@ -57,7 +63,7 @@
     <input id="email" name="email" type="email" autocomplete="email" inputmode="email" required autofocus value="{{.Email}}" placeholder="you@example.com">
     <button class="btn-primary" type="submit">Email me a sign-in link</button>
   </form>
-  <p class="fine">You can only sign in if someone has shared a trace with you.</p>
+  <p class="fine">You can only sign in if someone has shared a trace with you. New here? <a href="/docs">Read the docs</a>.</p>
 </section>
 {{end}}
 
@@ -120,7 +126,7 @@
   <p>Share your first session from a terminal:</p>
   <pre class="snippet">openknow login {{.ServerURL}}
 openknow share --to friend@example.com</pre>
-  <p class="fine">You'll need an <a href="/settings/tokens">API token</a> for <code>openknow login</code>.</p>
+  <p class="fine">You'll need an <a href="/settings/tokens">API token</a> for <code>openknow login</code>. The <a href="/docs#start">docs</a> cover installing it.</p>
   {{- else}}
   <p>When someone shares a session with <strong>{{.Session.Email}}</strong>, it will show up here.</p>
   {{- end}}

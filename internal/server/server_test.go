@@ -277,6 +277,28 @@ func TestFonts(t *testing.T) {
 	}
 }
 
+func TestDocs(t *testing.T) {
+	e := setup(t)
+	b := e.browser()
+	code, body, _ := b.get("/docs")
+	if code != 200 || !strings.Contains(body, "Share your first session") || !strings.Contains(body, `href="/login"`) {
+		t.Fatalf("signed out: %d", code)
+	}
+	if _, body, _ := b.get("/login"); !strings.Contains(body, `href="/docs"`) {
+		t.Error("the sign-in page should link to the docs")
+	}
+	if err := e.db.EnsureGuest(context.Background(), "guest@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	b.signIn("guest@example.com", "")
+	if code, body, _ := b.get("/docs"); code != 200 || !strings.Contains(body, "guest@example.com") {
+		t.Errorf("signed in: %d", code)
+	}
+	if _, body, _ := b.get("/"); !strings.Contains(body, `href="/docs"`) {
+		t.Error("the traces page should link to the docs")
+	}
+}
+
 func TestLoginDoesNotRevealAccounts(t *testing.T) {
 	e := setup(t)
 	b := e.browser()

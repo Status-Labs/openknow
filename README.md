@@ -9,6 +9,8 @@ friend signs in with a magic email link to read it. Nothing is public.
 revisions. It reads OpenCode sessions today; a Claude Code adapter, search and a team
 dashboard are planned.
 
+**Using it:** every server has a guide at `/docs`, e.g. <https://openknow.dev/docs>.
+
 **Hosting it:** see [`docs/self-hosting.md`](docs/self-hosting.md).
 
 ## Develop
