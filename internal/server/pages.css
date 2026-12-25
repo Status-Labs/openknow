@@ -31,6 +31,12 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .icon-mail { width: 40px; height: 28px; margin: 4px auto 18px; border: 2px solid var(--foreground); position: relative; overflow: hidden; }
 .icon-mail::before { content: ""; position: absolute; left: 50%; top: -15px; width: 26px; height: 26px; border: solid var(--foreground); border-width: 0 2px 2px 0; transform: translateX(-50%) scaleY(.75) rotate(45deg); }
 
+.docs-toc { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 20px; padding: 16px 20px; }
+.docs-toc a { display: flex; align-items: center; min-height: 32px; }
+.docs { margin-top: 32px; }
+.docs h2 { margin-top: 40px; }
+.docs td code { white-space: nowrap; }
+
 .trace-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .trace-list li + li { border-top: 1px solid var(--border); }
 .trace-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: baseline; padding: 14px 16px; text-decoration: none; transition: background-color .15s; }
@@ -66,5 +72,6 @@ input::placeholder { color: var(--muted); opacity: 1; }
   input[type=email], input[name=name] { font-size: 16px; min-height: 44px; }
   .stack .btn-primary { min-height: 44px; }
   .trace-list a { grid-template-columns: minmax(0, 1fr); }
+  .docs-toc a { min-height: 44px; }
   .trace-list time { order: 1; }
 }

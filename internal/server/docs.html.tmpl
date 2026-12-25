@@ -1,0 +1,114 @@
+{{define "docs-body"}}
+<section class="page-head">
+  <h1>Docs</h1>
+  <p class="lede">OpenKnow shares coding-agent sessions privately. The <code>openknow</code> command removes secrets from a session on your computer, then uploads it here for the people you choose.</p>
+</section>
+<nav class="card docs-toc" aria-label="On this page">
+  <a href="#read">Read a shared session</a>
+  <a href="#start">Share your first session</a>
+  <a href="#access">Who can see what</a>
+  <a href="#update">Update a share</a>
+  <a href="#readers">Add or remove readers</a>
+  <a href="#unshare">Unshare</a>
+  <a href="#secrets">Secrets and redaction</a>
+  <a href="#bots">Bots and CI</a>
+  <a href="#commands">Commands</a>
+  <a href="#problems">Common problems</a>
+  <a href="#self-host">Host it yourself</a>
+</nav>
+<article class="prose docs">
+  <h2 id="read">Read a shared session</h2>
+  <ol>
+    <li>Open the link you were sent.</li>
+    <li>Enter the email address it was shared with.</li>
+    <li>Open the sign-in link we email you. It works once and expires in 15 minutes.</li>
+  </ol>
+  <p>There's no password and nothing to install. Everything you can read is listed under <a href="/">Traces</a>. A trace is one shared session.</p>
+
+  <h2 id="start">Share your first session</h2>
+  <p>OpenKnow reads <a href="https://opencode.ai">OpenCode</a> sessions today. You need to be a member of this server to share. If you're a guest, ask an admin to make you a member.</p>
+  <h3>1. Install the command</h3>
+  <p>With <a href="https://go.dev/dl/">Go</a> installed:</p>
+  <pre>go install github.com/Status-Labs/openknow/cmd/openknow@latest</pre>
+  <p>If your shell can't find <code>openknow</code> afterwards, add <code>$(go env GOPATH)/bin</code> to your <code>PATH</code>.</p>
+  <h3>2. Connect it to your account</h3>
+  <p>Create a token under <a href="/settings/tokens">API tokens</a>, then run this and paste it when asked:</p>
+  <pre>openknow login {{.ServerURL}}</pre>
+  <h3>3. Preview</h3>
+  <p>In the project where you used OpenCode, run:</p>
+  <pre>openknow share --dry-run</pre>
+  <p>This opens the newest session from that directory as readers would see it. Nothing is uploaded.</p>
+  <h3>4. Share</h3>
+  <pre>openknow share --to friend@example.com</pre>
+  <p>Check the summary, confirm, and send your friend the link it prints. OpenKnow doesn't email them for you.</p>
+  <p>To share a different session, find its ID with <code>openknow list</code> and add it: <code>openknow share ses_d7f6 --to friend@example.com</code>. The first few characters are enough.</p>
+
+  <h2 id="access">Who can see what</h2>
+  <table>
+    <thead><tr><th>Role</th><th>Can read</th><th>Can share</th></tr></thead>
+    <tbody>
+      <tr><td>Guest</td><td>Only sessions shared with their email</td><td>No</td></tr>
+      <tr><td>Member</td><td>Every session shared by a member or admin, plus any shared with their email</td><td>Yes</td></tr>
+      <tr><td>Admin</td><td>Same as a member</td><td>Yes, and can unshare anyone's session</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Everything you share is visible to all members of this server</strong>, even without <code>--to</code>. Use <code>--to</code> to add people who aren't members. The people who run the server can also read what's stored on it.</p>
+  <p>Anyone else who opens a link has to sign in, and then sees a "not found" page.</p>
+
+  <h2 id="update">Update a share</h2>
+  <p>Kept working in the same session? Run <code>openknow share</code> again. The link stays the same, your readers see the new messages, and older versions stay available from the <strong>rev</strong> menu on the trace. In <code>openknow list</code>, a <code>*</code> marks sessions that changed since you shared them.</p>
+
+  <h2 id="readers">Add or remove readers</h2>
+  <pre>openknow grant friend@example.com
+openknow grant LINK friend@example.com
+openknow grant LINK friend@example.com --revoke</pre>
+  <p>Without a link, this changes the newest session in the current directory. Removing a member's email doesn't hide the session from them, because members can read every member's sessions.</p>
+
+  <h2 id="unshare">Unshare</h2>
+  <pre>openknow unshare LINK</pre>
+  <p>The link stops working for everyone, including you. <strong>This is permanent</strong>: the same session can't be shared again. The content stays in the server's storage until an admin purges it.</p>
+
+  <h2 id="secrets">Secrets and redaction</h2>
+  <p>Before uploading, OpenKnow replaces API keys, tokens, private keys, passwords in URLs and similar secrets with a <code>[REDACTED]</code> marker. The server checks again and refuses an upload if it finds something that was missed.</p>
+  <p><strong>Redaction can't catch everything.</strong> Prompts, replies, tool output, file contents and paths are shared as they are, so read the preview first.</p>
+  <p>If a secret got through:</p>
+  <ol>
+    <li>Replace the secret with a new one wherever it's used.</li>
+    <li>Run <code>openknow unshare LINK</code>.</li>
+    <li>Ask an admin to purge the trace, which deletes its content.</li>
+  </ol>
+
+  <h2 id="bots">Bots and CI</h2>
+  <p>An admin can create a bot account, which has a token but can't sign in here. Set the token as a secret in your CI system, along with the server:</p>
+  <pre>OPENKNOW_SERVER={{.ServerURL}}
+OPENKNOW_TOKEN=okt_…</pre>
+  <p>Then share without the confirmation step:</p>
+  <pre>openknow share SESSION --yes</pre>
+
+  <h2 id="commands">Commands</h2>
+  <table>
+    <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>openknow login SERVER</code></td><td>Connect to a server with an API token</td></tr>
+      <tr><td><code>openknow list</code></td><td>Show recent sessions; <code>--all</code> shows every one</td></tr>
+      <tr><td><code>openknow share --dry-run</code></td><td>Preview on your computer without uploading</td></tr>
+      <tr><td><code>openknow share --to EMAIL</code></td><td>Share or update a session; repeat <code>--to</code> for more people</td></tr>
+      <tr><td><code>openknow grant EMAIL</code></td><td>Add a reader; <code>--revoke</code> removes them</td></tr>
+      <tr><td><code>openknow unshare</code></td><td>Permanently unshare a session</td></tr>
+      <tr><td><code>openknow help</code></td><td>Show all commands</td></tr>
+    </tbody>
+  </table>
+  <p><code>share</code>, <code>grant</code> and <code>unshare</code> use the newest session in the current directory unless you name one.</p>
+
+  <h2 id="problems">Common problems</h2>
+  <h3>The sign-in email didn't arrive</h3>
+  <p>Check spam, and check that you used the address the session was shared with. We don't say whether an address has access, so a wrong one looks the same.</p>
+  <h3>A link says "Nothing to see here"</h3>
+  <p>You may be signed in with a different address, or the session was unshared. Ask the person who sent it which address they used.</p>
+  <h3>"No OpenCode sessions found"</h3>
+  <p>If your OpenCode database isn't in the usual place, set <code>OPENCODE_DB</code> to its path.</p>
+
+  <h2 id="self-host">Host it yourself</h2>
+  <p>OpenKnow is open source. The <a href="https://github.com/Status-Labs/openknow/blob/main/docs/self-hosting.md">self-hosting guide</a> covers running your own server, and the code is <a href="https://github.com/Status-Labs/openknow">on GitHub</a>.</p>
+</article>
+{{end}}
