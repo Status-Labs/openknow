@@ -49,6 +49,8 @@ openknow grant friend@example.com
 openknow grant friend@example.com --revoke
 ```
 
+If the user says they gave a wrong address, remove it right away with `--revoke`, using the undo command that sharing printed. Then offer to share with the right one.
+
 Don't run `openknow unshare` yourself. It's permanent, and the session can never be shared again. If the user wants it, explain that and give them the command to run.
 
 ## If something goes wrong

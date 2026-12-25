@@ -78,6 +78,7 @@ curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/ope
 openknow grant LINK friend@example.com
 openknow grant LINK friend@example.com --revoke</pre>
   <p>Without a link, this changes the newest session in the current directory. Removing a member's email doesn't hide the session from them, because members can read every member's sessions.</p>
+  <p><strong>Shared with the wrong address?</strong> Open the session here and click <strong>Remove</strong> next to the address, or run the undo command that <code>openknow</code> printed when you shared. They lose access right away, but can keep anything they already read.</p>
 
   <h2 id="unshare">Unshare</h2>
   <pre>openknow unshare LINK</pre>

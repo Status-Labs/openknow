@@ -116,6 +116,14 @@ h1, h2, h3, h4 { font-weight: 600; }
 .meta div { min-width: 0; }
 .meta dt, .t-label { font: 500 11px/1.6 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .meta dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.readers { margin: 0 0 24px; }
+.readers h2 { font: 500 11px/1.6 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
+.readers ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); max-height: 300px; overflow-y: auto; }
+.readers li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 14px; }
+.readers li + li { border-top: 1px solid var(--border); }
+.readers li span { min-width: 0; overflow-wrap: anywhere; }
+.readers form { margin: 0; flex: none; }
+.readers p { font-size: 13px; margin: 6px 0 0; }
 .notice {
   border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius);
   padding: 14px 16px; margin: 0 0 14px;

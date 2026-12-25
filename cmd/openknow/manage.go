@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -146,6 +147,21 @@ func readersText(grants []string) string {
 	return "you + " + strings.Join(grants, ", ")
 }
 
+// undoText is the command that takes back access just given to list, or "" if
+// all of them could already read the trace.
+func undoText(url string, before, list []string) string {
+	var added []string
+	for _, e := range list {
+		if !slices.Contains(before, e) {
+			added = append(added, e)
+		}
+	}
+	if len(added) == 0 {
+		return ""
+	}
+	return "Wrong address? Undo: openknow grant " + url + " " + strings.Join(added, " ") + " --revoke"
+}
+
 func cmdGrant(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("grant", flag.ContinueOnError)
 	revoke := fs.Bool("revoke", false, "remove these readers instead of adding them")
@@ -192,6 +208,9 @@ func cmdGrant(args []string, out io.Writer) error {
 	st.label(out, "Link", st.accent(t.URL))
 	if !*revoke {
 		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with a magic link sent to their email."))
+		if undo := undoText(t.URL, t.Grants, list); undo != "" {
+			fmt.Fprintln(out, undo)
+		}
 	}
 	return nil
 }

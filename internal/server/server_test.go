@@ -630,6 +630,55 @@ func TestGrantsAndUnshare(t *testing.T) {
 	}
 }
 
+func TestRemoveReaderOnTracePage(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	res, err := e.member("owner@example.com").Upload(ctx, &api.UploadRequest{
+		Trace: sampleTrace("ses_r", "hi"), Grants: []string{"typo@example.com", "friend@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, remove := "/t/"+res.ID, "/t/"+res.ID+"/readers/remove"
+	open := func(email string) (*browser, string, string) {
+		b := e.browser()
+		b.signIn(email, "")
+		code, body, _ := b.get(page)
+		csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(body)
+		if code != 200 || csrf == nil {
+			t.Fatalf("%s opens trace: %d", email, code)
+		}
+		return b, body, csrf[1]
+	}
+
+	// Other readers neither see the list nor can change it.
+	typo, body, csrf := open("typo@example.com")
+	if strings.Contains(body, "friend@example.com") || strings.Contains(body, remove) {
+		t.Error("a reader sees who else can read")
+	}
+	if code, _, _ := typo.post(remove, url.Values{"email": {"friend@example.com"}, "csrf": {csrf}}, ""); code != 404 {
+		t.Errorf("reader removes a reader: %d", code)
+	}
+
+	owner, body, csrf := open("owner@example.com")
+	if !strings.Contains(body, "typo@example.com") || !strings.Contains(body, "friend@example.com") {
+		t.Error("owner doesn't see the readers")
+	}
+	if code, _, _ := owner.post(remove, url.Values{"email": {"typo@example.com"}}, ""); code != http.StatusForbidden {
+		t.Errorf("remove without csrf: %d", code)
+	}
+	code, _, h := owner.post(remove, url.Values{"email": {"typo@example.com"}, "csrf": {csrf}}, "")
+	if code != http.StatusSeeOther || h.Get("Location") != page {
+		t.Fatalf("remove: %d %s", code, h.Get("Location"))
+	}
+	if _, body, _ := owner.get(page); strings.Contains(body, "typo@example.com") || !strings.Contains(body, "friend@example.com") {
+		t.Error("wrong readers left after removal")
+	}
+	// Access ends at once, even for someone already signed in.
+	if code, _, _ := typo.get(page); code != 404 {
+		t.Errorf("removed reader: %d", code)
+	}
+}
+
 func TestPurge(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()

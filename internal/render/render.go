@@ -56,6 +56,9 @@ type Page struct {
 	// Revisions lists every revision, newest first, for the picker (server
 	// only). The shown revision is Trace.Rev.
 	Revisions []Revision
+	// Readers lists who the trace was shared with by email, each with a
+	// button to remove them. Set it only when the viewer owns the trace.
+	Readers []string
 }
 
 // Revision is one entry of the revision picker.

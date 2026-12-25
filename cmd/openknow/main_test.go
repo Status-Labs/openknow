@@ -82,3 +82,13 @@ func TestMatchTrace(t *testing.T) {
 		}
 	}
 }
+
+func TestUndoText(t *testing.T) {
+	got := undoText("https://ok.test/t/abc", []string{"old@x.com"}, []string{"old@x.com", "typo@x.com"})
+	if want := "Wrong address? Undo: openknow grant https://ok.test/t/abc typo@x.com --revoke"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := undoText("u", []string{"old@x.com"}, []string{"old@x.com"}); got != "" {
+		t.Errorf("nothing was added, got %q", got)
+	}
+}

@@ -250,6 +250,13 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, yes bool, in
 	st.label(out, "Link", st.accent(res.URL))
 	if len(to) > 0 {
 		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with a magic link sent to their email."))
+		var before []string
+		if prev != nil {
+			before = prev.Grants
+		}
+		if undo := undoText(res.URL, before, to); undo != "" {
+			fmt.Fprintln(out, undo)
+		}
 	}
 	return nil
 }

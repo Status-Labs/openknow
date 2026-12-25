@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /auth", s.withSession(s.handleAuthSubmit))
 	mux.HandleFunc("POST /logout", s.withSession(s.handleLogout))
 	mux.HandleFunc("GET /t/{id}", s.withSession(s.handleTrace))
+	mux.HandleFunc("POST /t/{id}/readers/remove", s.withSession(s.handleReaderRemove))
 	mux.HandleFunc("GET /settings/tokens", s.withSession(s.handleTokens))
 	mux.HandleFunc("POST /settings/tokens", s.withSession(s.handleTokenCreate))
 	mux.HandleFunc("POST /settings/tokens/{id}/revoke", s.withSession(s.handleTokenRevoke))

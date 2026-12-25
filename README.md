@@ -123,6 +123,9 @@ openknow unshare                                # permanent: every revision 404s
 openknow-server purge TRACE_ID                  # admin: delete the content from storage too
 ```
 
+Shared with the wrong address? The owner can remove a reader on the trace page, and `share`
+and `grant` print the command that undoes them.
+
 If a secret leaked, rotate it first, then unshare and purge.
 
 ## Theme
