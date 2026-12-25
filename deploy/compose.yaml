@@ -9,7 +9,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgres://openknow:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/openknow?sslmode=disable
+      DATABASE_URL: ${DATABASE_URL:-postgres://openknow:${POSTGRES_PASSWORD:-}@postgres:5432/openknow?sslmode=disable}
       OPENKNOW_BASE_URL: https://${OPENKNOW_DOMAIN:?set OPENKNOW_DOMAIN in .env}
       OPENKNOW_ADDR: 0.0.0.0:8484
       OPENKNOW_TRUST_PROXY: "1"
@@ -21,14 +21,17 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+        required: false
 
+  # Remove "postgres" from COMPOSE_PROFILES to use a database elsewhere.
   postgres:
+    profiles: [postgres]
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: openknow
       POSTGRES_DB: openknow
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -54,21 +57,6 @@ services:
       - caddy_config:/config
     depends_on:
       - app
-
-  # Used by backup.sh and restore.sh; never runs on its own.
-  tools:
-    profiles: [tools]
-    image: postgres:17-alpine
-    environment:
-      PGHOST: postgres
-      PGUSER: openknow
-      PGDATABASE: openknow
-      PGPASSWORD: ${POSTGRES_PASSWORD}
-    volumes:
-      - objects:/data
-    depends_on:
-      postgres:
-        condition: service_healthy
 
 volumes:
   pgdata:

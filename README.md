@@ -130,7 +130,7 @@ they never request anything.
 ```text
 cmd/openknow/        CLI
 cmd/openknow-server/ server: serve, migrate, user, purge
-deploy/              self-hosting: Compose, Caddy, backup and restore
+deploy/              self-hosting: Compose and Caddy
 internal/api/        REST types + client
 internal/server/     API, magic-link auth, pages, Postgres, disk + S3 storage
 internal/trace/      normalized trace format + content hash

@@ -214,8 +214,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *apiUser
 		if err != nil {
 			return "", 0, err
 		}
-		// The random suffix keeps keys unique if a rev number is ever reused:
-		// after a failed commit, or after restoring an older database backup.
+		// The random suffix keeps keys unique if a rev number is reused after a
+		// failed commit.
 		key := fmt.Sprintf("traces/%s/%d-%s.json", id, rev, randomToken(6))
 		return key, len(data), s.objects.Put(ctx, key, data)
 	}

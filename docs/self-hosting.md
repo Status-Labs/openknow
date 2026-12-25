@@ -1,7 +1,7 @@
 # Self-hosting OpenKnow
 
 This runs OpenKnow on one Linux server with Docker Compose: the server, Postgres, and
-Caddy for automatic HTTPS. Traces are kept on a local volume unless you choose an
+Caddy for automatic HTTPS. Postgres can also be hosted elsewhere. Traces are kept on a local volume unless you choose an
 S3-compatible store. No other service is needed except an SMTP provider.
 
 ## You need
@@ -33,9 +33,29 @@ creates the database, so changing it in `.env` later will lock the server out.
 
 ### Using your own reverse proxy
 
-Set `COMPOSE_PROFILES=` (empty) and forward HTTPS traffic to `127.0.0.1:8484`. The proxy
+Remove `caddy` from `COMPOSE_PROFILES` and forward HTTPS traffic to `127.0.0.1:8484`. The proxy
 must **append the client's address to `X-Forwarded-For`, or replace the header**. The
 server uses the last address in it to limit sign-in attempts.
+
+### Using a hosted Postgres
+
+Any Postgres 17 or 18 works, such as one from a managed provider. In `.env`, remove
+`postgres` from `COMPOSE_PROFILES` and set `DATABASE_URL`:
+
+```bash
+DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DATABASE?sslmode=verify-full&sslrootcert=system
+```
+
+- **Use the direct connection, not a pooled one.** One server only opens a few
+  connections, so it gains nothing from a pooler.
+- **Keep `sslmode=verify-full`.** `sslrootcert=system` trusts the usual public
+  certificate authorities. Weaker modes don't check who you're connected to.
+- **Give OpenKnow its own database and role, not the provider's admin role.** The role has to
+  be able to create tables. As the admin, connected to that database, run
+  `GRANT CREATE, USAGE ON SCHEMA public TO "ROLE";`. OpenKnow then owns the tables it
+  creates, so keep using the same role.
+- If the provider can restrict access by IP address, allow only your server's.
+- Pick a region close to the server, since each page makes several queries.
 
 ### Using S3-compatible storage
 
@@ -45,51 +65,15 @@ store doesn't support bucket names as subdomains, set `OPENKNOW_S3_PATH_STYLE=1`
 
 Choose before you start sharing: changing the setting doesn't move existing traces.
 
-## Back up
-
-```bash
-./backup.sh                             # writes backups/openknow-<time>.tar.gz
-```
-
-To run it nightly and keep two weeks, add this with `crontab -e`:
-
-```cron
-15 3 * * * KEEP_DAYS=14 /path/to/openknow/deploy/backup.sh >> /var/log/openknow-backup.log 2>&1
-```
-
-The cron user must be able to run Docker and write to that log. **Copy the backups to
-another machine**, since a backup on the same disk won't survive losing the server.
-
-- Backups contain private trace content. Encrypt them wherever you send them.
-- With S3 storage, the backup contains only the database. Protect the bucket separately.
-- `.env` isn't included. Keep a copy in a password manager.
-
-## Restore
-
-```bash
-./restore.sh backups/openknow-<time>.tar.gz
-```
-
-This replaces the whole database, so anything shared since the backup is lost. To move
-to a new server, install there with the same `.env` and then restore. Try a restore on a
-spare machine before you need one.
-
-**Restoring can bring back removed content.** If you purged a trace after the backup was
-made, purge it again. Traces unshared since then also become visible again. When you purge a
-leaked secret, delete the older backups that contain it too.
-
 ## Update
 
 ```bash
-./backup.sh
 git pull
 docker compose up -d --build --wait     # published image: change OPENKNOW_IMAGE, then
                                         # docker compose pull && docker compose up -d --wait
 ```
 
-Database migrations run at startup, so run only one copy of the server. There are no
-down migrations: to roll back, check out the older version (or set the older image) and
-restore the backup you made before updating.
+Database migrations run at startup, so run only one copy of the server.
 
 ## Troubleshoot
 
