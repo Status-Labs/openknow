@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Status-Labs/openknow/internal/opencode"
 	"github.com/Status-Labs/openknow/internal/redact"
 	"github.com/Status-Labs/openknow/internal/render"
 	"github.com/Status-Labs/openknow/internal/trace"
@@ -27,16 +26,17 @@ const usage = `openknow: share coding-agent sessions privately
 
 Usage:
   openknow login [SERVER]               sign the CLI in with an API token (default http://localhost:8484)
-  openknow list                         recent OpenCode sessions (• = current directory)
+  openknow list                         recent sessions (• = current directory)
   openknow share [session] --dry-run    redact and preview locally; nothing is uploaded
   openknow share [session] --to EMAIL   redact, confirm and share privately (repeat --to for more)
   openknow grant [trace] EMAIL...       let more people read a shared trace (--revoke to remove)
   openknow unshare [trace]              permanently unshare a trace
+  openknow skill install                share from inside a Claude Code or OpenCode chat
   openknow version
 
 [session] is a session id or unique prefix. [trace] is a trace link, trace id or session id.
-Both default to the newest session in this directory.
-Set OPENCODE_DB to read a different OpenCode database.
+Both default to the chat the command runs in, or else the newest session in this directory.
+Reads Claude Code and OpenCode sessions. Set CLAUDE_CONFIG_DIR or OPENCODE_DB if yours are elsewhere.
 `
 
 func main() {
@@ -63,6 +63,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return cmdGrant(args[1:], stdout)
 	case "unshare":
 		return cmdUnshare(args[1:], stdout)
+	case "skill":
+		return cmdSkill(args[1:], stdout)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "openknow", version)
 		return nil
@@ -91,10 +93,6 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-func openDB() (*opencode.DB, error) {
-	return opencode.Open(opencode.DBPath())
-}
-
 func cmdList(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	limit := fs.Int("n", 20, "number of sessions to show")
@@ -102,27 +100,26 @@ func cmdList(args []string, out io.Writer) error {
 	if _, err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
-	db, err := openDB()
+	src, err := openSources()
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	sessions, err := db.ListSessions()
+	defer src.close()
+	if *all {
+		*limit = 0
+	}
+	shown, total, err := src.list(*limit)
 	if err != nil {
 		return err
 	}
-	if len(sessions) == 0 {
-		fmt.Fprintln(out, "No OpenCode sessions found in", opencode.DBPath())
+	if len(shown) == 0 {
+		fmt.Fprintln(out, "No sessions found")
 		return nil
 	}
 	st := newStyle(os.Stdout)
 	cwd, _ := os.Getwd()
 	here, _ := filepath.EvalSymlinks(cwd)
 	now := time.Now()
-	shown := sessions
-	if !*all && len(shown) > *limit {
-		shown = shown[:*limit]
-	}
 	shared := sharedSessions()
 	for _, s := range shown {
 		mark := " "
@@ -130,7 +127,7 @@ func cmdList(args []string, out io.Writer) error {
 			mark = st.accent("•")
 		}
 		share := padRunes("", 10)
-		if t, ok := shared[s.ID]; ok {
+		if t, ok := shared[s.Agent+"/"+s.ID]; ok {
 			switch {
 			case t.Unshared:
 				share = st.dim(padRunes("unshared", 10))
@@ -140,9 +137,10 @@ func cmdList(args []string, out io.Writer) error {
 				share = st.green(padRunes(fmt.Sprintf("rev %d", t.Rev), 10))
 			}
 		}
-		fmt.Fprintf(out, "%s %s  %s  %s  %s  %s %s\n",
+		fmt.Fprintf(out, "%s %s  %s  %s  %s  %s  %s %s\n",
 			mark,
-			st.dim(s.ID),
+			st.dim(fmt.Sprintf("%-16.16s", s.ID)), // enough to pass back as a prefix,
+			padRunes(trace.Agents[s.Agent], 11),
 			fmt.Sprintf("%-9s", ago(s.UpdatedAt, now)),
 			fmt.Sprintf("%4d msgs", s.MessageCount),
 			share,
@@ -152,7 +150,7 @@ func cmdList(args []string, out io.Writer) error {
 	if shared != nil {
 		fmt.Fprintln(out, st.dim("rev N = shared · * = changed since the last share (run `openknow share` to update)"))
 	}
-	if hidden := len(sessions) - len(shown); hidden > 0 {
+	if hidden := total - len(shown); hidden > 0 {
 		fmt.Fprintln(out, st.dim(fmt.Sprintf("… %d more (openknow list --all)", hidden)))
 	}
 	return nil
@@ -191,23 +189,12 @@ func cmdShare(args []string, out io.Writer) error {
 	if len(pos) > 1 {
 		return fmt.Errorf("share takes at most one session, got %d", len(pos))
 	}
-	db, err := openDB()
+	src, err := openSources()
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-
-	var sess opencode.Session
-	if len(pos) == 1 {
-		sess, err = db.FindSession(pos[0])
-	} else {
-		cwd, _ := os.Getwd()
-		sess, err = db.CurrentSession(cwd)
-	}
-	if err != nil {
-		return err
-	}
-	raw, err := db.LoadSession(sess.ID)
+	defer src.close()
+	raw, err := src.load(strings.Join(pos, ""))
 	if err != nil {
 		return err
 	}
@@ -215,7 +202,7 @@ func cmdShare(args []string, out io.Writer) error {
 
 	st := newStyle(os.Stdout)
 	st.label(out, "Session", fmt.Sprintf("%s  %s", st.bold(red.Title),
-		st.dim(fmt.Sprintf("(%s · %s · %s)", sess.ID, plural(len(red.Messages), "message"), plural(red.ToolCount(), "tool call")))))
+		st.dim(fmt.Sprintf("(%s · %s · %s · %s)", trace.Agents[red.Agent], red.SessionID, plural(len(red.Messages), "message"), plural(red.ToolCount(), "tool call")))))
 	if !*dryRun {
 		return upload(red, findings, to, *yes, os.Stdin, out)
 	}

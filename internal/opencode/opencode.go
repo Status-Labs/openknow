@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Status-Labs/openknow/internal/trace"
 
@@ -22,26 +21,8 @@ import (
 // Agent is the agent name recorded in traces from this adapter.
 const Agent = "opencode"
 
-// Limits on stored string sizes; longer values are truncated with a marker.
-const (
-	MaxToolInputBytes  = 20_000
-	MaxToolOutputBytes = 50_000
-	MaxTextBytes       = 200_000
-)
-
 // ErrNotFound is returned when no session matches.
 var ErrNotFound = errors.New("session not found")
-
-// Session is a summary row for `openknow list`.
-type Session struct {
-	ID           string
-	Title        string
-	Cwd          string
-	Model        string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	MessageCount int
-}
 
 // DBPath returns the OpenCode database path: $OPENCODE_DB, else
 // $XDG_DATA_HOME/opencode/opencode.db, else ~/.local/share/opencode/opencode.db.
@@ -94,7 +75,7 @@ func (d *DB) Close() error { return d.db.Close() }
 
 // ListSessions returns top-level sessions, newest first. Sub-agent sessions
 // (those with a parent) are skipped.
-func (d *DB) ListSessions() ([]Session, error) {
+func (d *DB) ListSessions() ([]trace.Session, error) {
 	rows, err := d.db.Query(`
 		SELECT s.id, COALESCE(s.title, ''), s.directory, COALESCE(s.model, ''),
 		       s.time_created, s.time_updated,
@@ -108,15 +89,15 @@ func (d *DB) ListSessions() ([]Session, error) {
 	}
 	defer rows.Close()
 
-	var out []Session
+	var out []trace.Session
 	for rows.Next() {
-		var s Session
+		s := trace.Session{Agent: Agent}
 		var model string
 		var created, updated int64
 		if err := rows.Scan(&s.ID, &s.Title, &s.Cwd, &model, &created, &updated, &s.MessageCount); err != nil {
 			return nil, fmt.Errorf("read OpenCode sessions: %w", err)
 		}
-		s.Title = titleOrDefault(s.Title)
+		s.Title = trace.TitleOrDefault(s.Title)
 		s.Model = parseModel(model)
 		s.CreatedAt = msToTime(created)
 		s.UpdatedAt = msToTime(updated)
@@ -125,53 +106,48 @@ func (d *DB) ListSessions() ([]Session, error) {
 	return out, rows.Err()
 }
 
-// FindSession resolves an exact session id or a unique id prefix.
-func (d *DB) FindSession(idOrPrefix string) (Session, error) {
-	idOrPrefix = strings.TrimSpace(idOrPrefix)
+// Match returns the ids of the sessions that start with prefix, or only the
+// one that equals it. A sub-agent's id stands for the session that started it.
+func (d *DB) Match(prefix string) ([]string, error) {
+	var root string
+	err := d.db.QueryRow(`
+		WITH RECURSIVE up(id, parent_id) AS (
+			SELECT id, parent_id FROM session_v2 WHERE id = ?
+			UNION
+			SELECT s.id, s.parent_id FROM session_v2 s JOIN up ON s.id = up.parent_id)
+		SELECT id FROM up WHERE parent_id IS NULL`, prefix).Scan(&root)
+	if err == nil {
+		return []string{root}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("read OpenCode sessions: %w", err)
+	}
 	sessions, err := d.ListSessions()
 	if err != nil {
-		return Session{}, err
+		return nil, err
 	}
-	var matches []Session
+	var out []string
 	for _, s := range sessions {
-		if s.ID == idOrPrefix {
-			return s, nil
-		}
-		if strings.HasPrefix(s.ID, idOrPrefix) {
-			matches = append(matches, s)
+		if strings.HasPrefix(s.ID, prefix) {
+			out = append(out, s.ID)
 		}
 	}
-	switch len(matches) {
-	case 0:
-		return Session{}, fmt.Errorf("%w: no OpenCode session matches %q (run `openknow list`)", ErrNotFound, idOrPrefix)
-	case 1:
-		return matches[0], nil
-	default:
-		ids := make([]string, 0, 5)
-		for i, s := range matches {
-			if i == 5 {
-				break
-			}
-			ids = append(ids, s.ID)
-		}
-		return Session{}, fmt.Errorf("session id %q is ambiguous; it matches %d sessions: %s",
-			idOrPrefix, len(matches), strings.Join(ids, ", "))
-	}
+	return out, nil
 }
 
 // CurrentSession returns the newest session whose directory is dir.
-func (d *DB) CurrentSession(dir string) (Session, error) {
+func (d *DB) CurrentSession(dir string) (trace.Session, error) {
 	target := realpath(dir)
 	sessions, err := d.ListSessions()
 	if err != nil {
-		return Session{}, err
+		return trace.Session{}, err
 	}
 	for _, s := range sessions {
 		if s.Cwd != "" && realpath(s.Cwd) == target {
 			return s, nil
 		}
 	}
-	return Session{}, fmt.Errorf("%w: no OpenCode sessions in %s (run `openknow list` or pass a session id)", ErrNotFound, target)
+	return trace.Session{}, fmt.Errorf("%w: no OpenCode sessions in %s", ErrNotFound, target)
 }
 
 func realpath(p string) string {
@@ -226,8 +202,8 @@ func (d *DB) LoadSession(id string) (*trace.Trace, error) {
 		SchemaVersion: trace.SchemaVersion,
 		Agent:         Agent,
 		SessionID:     id,
-		Title:         cleanText(titleOrDefault(title)),
-		Cwd:           cleanText(dir),
+		Title:         trace.CleanText(trace.TitleOrDefault(title)),
+		Cwd:           trace.CleanText(dir),
 		Model:         parseModel(model),
 		CreatedAt:     msToTime(created),
 		UpdatedAt:     msToTime(updated),
@@ -286,7 +262,7 @@ func userText(data string, parts []partRow) string {
 	}
 	_ = json.Unmarshal([]byte(data), &msg)
 	if msg.Text != "" {
-		return truncate(cleanText(msg.Text), MaxTextBytes)
+		return trace.Truncate(trace.CleanText(msg.Text), trace.MaxTextBytes)
 	}
 	var texts []string
 	for _, p := range parts {
@@ -298,7 +274,7 @@ func userText(data string, parts []partRow) string {
 			texts = append(texts, pd.Text)
 		}
 	}
-	return truncate(cleanText(strings.Join(texts, "\n\n")), MaxTextBytes)
+	return trace.Truncate(trace.CleanText(strings.Join(texts, "\n\n")), trace.MaxTextBytes)
 }
 
 type toolPart struct {
@@ -329,7 +305,7 @@ func appendAssistant(msgs []trace.Message, parts []partRow, at time.Time) []trac
 		}
 		switch kind(pd.Type, p.typ) {
 		case "text":
-			text := truncate(cleanText(pd.Text), MaxTextBytes)
+			text := trace.Truncate(trace.CleanText(pd.Text), trace.MaxTextBytes)
 			if strings.TrimSpace(text) == "" {
 				continue
 			}
@@ -348,7 +324,7 @@ func appendAssistant(msgs []trace.Message, parts []partRow, at time.Time) []trac
 }
 
 func toTool(pd toolPart) trace.Tool {
-	name := cleanText(pd.Name)
+	name := trace.CleanText(pd.Name)
 	if name == "" {
 		name = "tool"
 	}
@@ -356,8 +332,8 @@ func toTool(pd toolPart) trace.Tool {
 	return trace.Tool{
 		Name:   name,
 		Status: pd.State.Status,
-		Input:  cleanValue(pd.State.Input),
-		Output: truncate(cleanText(output), MaxToolOutputBytes),
+		Input:  trace.CleanValue(pd.State.Input),
+		Output: trace.Truncate(trace.CleanText(output), trace.MaxToolOutputBytes),
 		Error:  isErr || pd.State.Status == "error",
 	}
 }
@@ -414,55 +390,6 @@ func kind(dataType, rowType string) string {
 		return dataType
 	}
 	return rowType
-}
-
-// cleanValue strips NUL bytes and caps long strings inside decoded JSON.
-func cleanValue(v any) any {
-	switch x := v.(type) {
-	case string:
-		return truncate(cleanText(x), MaxToolInputBytes)
-	case []any:
-		out := make([]any, len(x))
-		for i, item := range x {
-			out[i] = cleanValue(item)
-		}
-		return out
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, item := range x {
-			out[k] = cleanValue(item)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-func cleanText(s string) string {
-	s = strings.ReplaceAll(s, "\x00", "")
-	if !utf8.ValidString(s) {
-		s = strings.ToValidUTF8(s, "\uFFFD")
-	}
-	return s
-}
-
-// truncate caps s at limit bytes on a rune boundary and appends a marker.
-func truncate(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + fmt.Sprintf("\n…[truncated %d bytes]", len(s)-cut)
-}
-
-func titleOrDefault(s string) string {
-	if strings.TrimSpace(s) == "" {
-		return "Untitled session"
-	}
-	return s
 }
 
 func parseModel(raw string) string {

@@ -171,8 +171,14 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, sess *sessi
 	for _, v := range revs {
 		picker = append(picker, render.Revision{Rev: v.Rev, Messages: v.Messages, At: v.CreatedAt})
 	}
+	var readers []string
+	if row.OwnerEmail == sess.Email {
+		if readers, err = s.db.Readers(ctx, id); err != nil {
+			s.log.Error("list readers", "err", err)
+		}
+	}
 	page, err := render.HTML(render.Page{Trace: t, Nonce: nonceFrom(r), Viewer: sess.Email, CSRF: sess.CSRF, Team: sess.Team(),
-		Revisions: picker, Now: s.now()})
+		Revisions: picker, Readers: readers, Now: s.now()})
 	if err != nil {
 		s.log.Error("render trace", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -180,6 +186,25 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, sess *sessi
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(page) //nolint:errcheck
+}
+
+// handleReaderRemove takes one reader off the signed-in owner's trace.
+func (s *Server) handleReaderRemove(w http.ResponseWriter, r *http.Request, sess *session) {
+	id := r.PathValue("id")
+	if sess == nil {
+		http.Redirect(w, r, "/login?next="+template.URLQueryEscaper("/t/"+id), http.StatusSeeOther)
+		return
+	}
+	_, err := s.db.UpdateGrants(r.Context(), id, sess.Email, nil, []string{normalizeEmail(r.PostForm.Get("email"))})
+	switch {
+	case errors.Is(err, errNotFound), errors.Is(err, errRevoked):
+		s.notFound(w, r, sess)
+	case err != nil:
+		s.log.Error("remove reader", "err", err)
+		s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "They may still be able to read this session. Please try again in a moment.")
+	default:
+		http.Redirect(w, r, "/t/"+id, http.StatusSeeOther)
+	}
 }
 
 func (s *Server) loadRevision(r *http.Request, id string, rev int) (*trace.Trace, error) {

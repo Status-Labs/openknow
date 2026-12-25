@@ -517,6 +517,15 @@ func ownedTrace(ctx context.Context, tx pgx.Tx, id, owner string, asAdmin bool) 
 	return nil
 }
 
+// Readers lists the emails a trace is shared with. Callers check access.
+func (d *DB) Readers(ctx context.Context, id string) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT email FROM grants WHERE trace_id = $1 ORDER BY email`, id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // UpdateGrants adds and removes readers on the owner's trace and returns the
 // resulting list.
 func (d *DB) UpdateGrants(ctx context.Context, id, owner string, add, remove []string) ([]string, error) {

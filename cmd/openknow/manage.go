@@ -9,11 +9,11 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Status-Labs/openknow/internal/api"
-	"github.com/Status-Labs/openknow/internal/opencode"
 )
 
 // signedIn returns the config and a client, or an error telling the user to
@@ -29,7 +29,7 @@ func signedIn() (*config, *api.Client, error) {
 	return cfg, api.NewClient(cfg.Server, cfg.Token), nil
 }
 
-// sharedSessions maps session id to the caller's trace, for `list`. Errors
+// sharedSessions maps "agent/session id" to the caller's trace, for `list`. Errors
 // (offline, signed out) yield nil: list works without a server.
 func sharedSessions() map[string]api.TraceInfo {
 	_, c, err := signedIn()
@@ -38,20 +38,20 @@ func sharedSessions() map[string]api.TraceInfo {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	list, err := c.MyTraces(ctx, opencode.Agent, "")
+	list, err := c.MyTraces(ctx, "", "")
 	if err != nil {
 		return nil
 	}
 	m := make(map[string]api.TraceInfo, len(list))
 	for _, t := range list {
-		m[t.SessionID] = t
+		m[t.Agent+"/"+t.SessionID] = t
 	}
 	return m
 }
 
-// existingShare returns the caller's trace for an OpenCode session, or nil.
-func existingShare(ctx context.Context, c *api.Client, sessionID string) (*api.TraceInfo, error) {
-	list, err := c.MyTraces(ctx, opencode.Agent, sessionID)
+// existingShare returns the caller's trace for a session, or nil.
+func existingShare(ctx context.Context, c *api.Client, agent, sessionID string) (*api.TraceInfo, error) {
+	list, err := c.MyTraces(ctx, agent, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -66,35 +66,28 @@ var (
 	traceIDRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
-// resolveTrace turns a link, trace id, OpenCode session id/prefix, or nothing
-// (the current directory's newest session) into one of the caller's traces.
+// resolveTrace turns a link, a trace id, a session id or its prefix, or nothing
+// (this chat, or the current directory's newest session) into one of the
+// caller's traces.
 func resolveTrace(ctx context.Context, c *api.Client, ref string) (*api.TraceInfo, error) {
+	if ref == "" {
+		src, err := openSources()
+		if err != nil {
+			return nil, err
+		}
+		defer src.close()
+		s, err := src.load("")
+		if err != nil {
+			return nil, err
+		}
+		t, err := existingShare(ctx, c, s.Agent, s.SessionID)
+		if err == nil && t == nil {
+			err = fmt.Errorf("session %s (%s) isn't shared yet; run `openknow share %s`", s.SessionID, truncRunes(s.Title, 40), s.SessionID)
+		}
+		return t, err
+	}
 	if m := traceURLRe.FindStringSubmatch(ref); m != nil {
 		ref = m[1]
-	} else if ref == "" || strings.HasPrefix(ref, "ses_") {
-		db, err := openDB()
-		if err != nil {
-			return nil, err
-		}
-		defer db.Close()
-		var s opencode.Session
-		if ref == "" {
-			cwd, _ := os.Getwd()
-			s, err = db.CurrentSession(cwd)
-		} else {
-			s, err = db.FindSession(ref)
-		}
-		if err != nil {
-			return nil, err
-		}
-		t, err := existingShare(ctx, c, s.ID)
-		if err != nil {
-			return nil, err
-		}
-		if t == nil {
-			return nil, fmt.Errorf("session %s (%s) isn't shared yet; run `openknow share %s`", s.ID, truncRunes(s.Title, 40), s.ID)
-		}
-		return t, nil
 	}
 	if !traceIDRe.MatchString(ref) {
 		return nil, fmt.Errorf("not a trace link, trace id or session id: %q", ref)
@@ -103,12 +96,29 @@ func resolveTrace(ctx context.Context, c *api.Client, ref string) (*api.TraceInf
 	if err != nil {
 		return nil, err
 	}
+	return matchTrace(list, ref)
+}
+
+// matchTrace finds a trace by its id, its session id or a unique session id prefix.
+func matchTrace(list []api.TraceInfo, ref string) (*api.TraceInfo, error) {
+	var found *api.TraceInfo
+	var n int
 	for i := range list {
-		if list[i].ID == ref {
+		if list[i].ID == ref || list[i].SessionID == ref {
 			return &list[i], nil
 		}
+		if strings.HasPrefix(list[i].SessionID, ref) {
+			found = &list[i]
+			n++
+		}
 	}
-	return nil, fmt.Errorf("no trace %s of yours on this server", ref)
+	switch n {
+	case 0:
+		return nil, fmt.Errorf("you haven't shared anything matching %s on this server", ref)
+	case 1:
+		return found, nil
+	}
+	return nil, fmt.Errorf("%s is ambiguous; it matches %d of your shared sessions", ref, n)
 }
 
 // splitRefAndEmails separates the optional trace reference from emails.
@@ -135,6 +145,21 @@ func readersText(grants []string) string {
 		return "only you"
 	}
 	return "you + " + strings.Join(grants, ", ")
+}
+
+// undoText is the command that takes back access just given to list, or "" if
+// all of them could already read the trace.
+func undoText(url string, before, list []string) string {
+	var added []string
+	for _, e := range list {
+		if !slices.Contains(before, e) {
+			added = append(added, e)
+		}
+	}
+	if len(added) == 0 {
+		return ""
+	}
+	return "Wrong address? Undo: openknow grant " + url + " " + strings.Join(added, " ") + " --revoke"
 }
 
 func cmdGrant(args []string, out io.Writer) error {
@@ -183,6 +208,9 @@ func cmdGrant(args []string, out io.Writer) error {
 	st.label(out, "Link", st.accent(t.URL))
 	if !*revoke {
 		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with a magic link sent to their email."))
+		if undo := undoText(t.URL, t.Grants, list); undo != "" {
+			fmt.Fprintln(out, undo)
+		}
 	}
 	return nil
 }

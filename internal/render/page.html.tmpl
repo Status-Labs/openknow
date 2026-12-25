@@ -74,6 +74,18 @@
       <div><dt>Size</dt><dd>{{plural (len $t.Messages) "message"}} · {{plural $t.ToolCount "tool call"}}</dd></div>
     </dl>
 
+    {{- if .Readers}}
+    <div class="readers">
+      <h2>Shared with</h2>
+      <ul>
+        {{- range .Readers}}
+        <li><span>{{.}}</span>
+          <form method="post" action="/t/{{$t.ID}}/readers/remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="email" value="{{.}}"><button class="btn" type="submit" aria-label="Remove {{.}}">Remove</button></form></li>
+        {{- end}}
+      </ul>
+      <p class="muted">Only you see this list. Members of this server can read the session even if you remove them here.</p>
+    </div>
+    {{- end}}
     {{- if lt $t.Rev .LatestRev}}
     <div class="notice">
       <p><strong>You're viewing rev {{$t.Rev}}, an older revision.</strong> <a href="/t/{{$t.ID}}">See the latest (rev {{.LatestRev}})</a></p>

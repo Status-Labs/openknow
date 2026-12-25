@@ -1,13 +1,12 @@
 # OpenKnow
 
-Share coding-agent sessions privately. `openknow` redacts a local OpenCode session and
-uploads it to a small Go server (`openknow-server`) that you host yourself. The server
+Share coding-agent sessions privately. `openknow` redacts a local Claude Code or OpenCode
+session and uploads it to a small Go server (`openknow-server`) that you host yourself. The server
 keeps it on local disk or in any S3-compatible bucket, and tracks it in Postgres. A
 friend signs in with a magic email link to read it. Nothing is public.
 
 **Status:** early but working: private sharing, roles, bots, grants, unshare and
-revisions. It reads OpenCode sessions today; a Claude Code adapter and search are
-planned.
+revisions. It reads Claude Code and OpenCode sessions; search is planned.
 
 **Using it:** every server has a guide at `/docs`, e.g. <https://openknow.dev/docs>. It covers
 installing the CLI, which is on the [releases page](https://github.com/Status-Labs/openknow/releases/latest).
@@ -67,7 +66,8 @@ the web:
 OPENKNOW_SERVER=https://… OPENKNOW_TOKEN=okt_… openknow share SESSION --yes
 ```
 
-Every trace is tagged with the coding agent that produced it (`opencode` for now), so
+Every trace is tagged with the coding agent that produced it (`claude-code` or
+`opencode`), so
 stats can be broken down by agent. Each revision also stores small stats (message,
 tool and redaction counts, duration). Members and admins see totals, activity and a
 per-person table at `/dashboard`, counting only the traces they can see.
@@ -84,7 +84,7 @@ OPENKNOW_TEST_DATABASE_URL='postgres://openknow:openknow-dev-only@127.0.0.1:5433
 ## Use
 
 ```bash
-openknow list                       # recent OpenCode sessions; • marks this directory
+openknow list                       # recent sessions; • marks this directory
 openknow share --dry-run            # newest session here: redact, then open a local preview
 openknow share ses_d7f6 --dry-run   # a specific session (id or unique prefix)
 ```
@@ -103,7 +103,12 @@ runs the [gitleaks](https://github.com/gitleaks/gitleaks) default rule set (200+
 providers) as a broad net. It **can't catch everything**, so check the preview before
 sharing. The server runs the same checks again on every upload.
 
-Set `OPENCODE_DB` to read a different OpenCode database. The default is
+In a Claude Code or OpenCode chat, `openknow` uses that chat unless you name a session.
+`openknow skill install` adds a skill so you can ask for it there: `/openknow` in Claude Code,
+`@openknow` in OpenCode. It lives in `cmd/openknow/skill/SKILL.md`.
+
+Set `CLAUDE_CONFIG_DIR` if your Claude Code folder isn't `~/.claude`, and `OPENCODE_DB` to read
+a different OpenCode database. The default is
 `~/.local/share/opencode/opencode.db`, which is opened read-only.
 
 Sharing again later uploads a new revision at the **same link**. Unchanged sessions
@@ -117,6 +122,9 @@ openknow grant LINK friend@example.com --revoke # remove one (LINK, trace id or 
 openknow unshare                                # permanent: every revision 404s for everyone
 openknow-server purge TRACE_ID                  # admin: delete the content from storage too
 ```
+
+Shared with the wrong address? The owner can remove a reader on the trace page, and `share`
+and `grant` print the command that undoes them.
 
 If a secret leaked, rotate it first, then unshare and purge.
 
@@ -138,6 +146,7 @@ deploy/              self-hosting: Compose and Caddy
 internal/api/        REST types + client
 internal/server/     API, magic-link auth, pages, Postgres, disk + S3 storage
 internal/trace/      normalized trace format + content hash
+internal/claudecode/ Claude Code session file reader
 internal/opencode/   OpenCode SQLite reader
 internal/redact/     secret redaction (shared by CLI and server)
 internal/render/     trace page and the shared theme (html/template + embedded CSS/JS/fonts)

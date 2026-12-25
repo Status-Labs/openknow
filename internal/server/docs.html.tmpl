@@ -6,6 +6,7 @@
 <nav class="card docs-toc" aria-label="On this page">
   <a href="#read">Read a shared session</a>
   <a href="#start">Share your first session</a>
+  <a href="#chat">Share from inside a chat</a>
   <a href="#access">Who can see what</a>
   <a href="#update">Update a share</a>
   <a href="#readers">Add or remove readers</a>
@@ -26,7 +27,7 @@
   <p>There's no password and nothing to install. Everything you can read is listed under <a href="/">Traces</a>. A trace is one shared session.</p>
 
   <h2 id="start">Share your first session</h2>
-  <p>OpenKnow reads <a href="https://opencode.ai">OpenCode</a> sessions today. You need to be a member of this server to share. If you're a guest, ask an admin to make you a member.</p>
+  <p>OpenKnow reads <a href="https://code.claude.com">Claude Code</a> and <a href="https://opencode.ai">OpenCode</a> sessions. You need to be a member of this server to share. If you're a guest, ask an admin to make you a member.</p>
   <h3>1. Install the command</h3>
   <p>On Linux or a Mac, paste this into a terminal:</p>
   <pre>mkdir -p ~/.local/bin
@@ -37,13 +38,24 @@ curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/ope
   <p>Create a token under <a href="/settings/tokens">API tokens</a>, then run this and paste it when asked:</p>
   <pre>openknow login {{.ServerURL}}</pre>
   <h3>3. Preview</h3>
-  <p>In the project where you used OpenCode, run:</p>
+  <p>In the project where you used Claude Code or OpenCode, run:</p>
   <pre>openknow share --dry-run</pre>
   <p>This opens the newest session from that directory as readers would see it. Nothing is uploaded.</p>
   <h3>4. Share</h3>
   <pre>openknow share --to friend@example.com</pre>
   <p>Check the summary, confirm, and send your friend the link it prints. OpenKnow doesn't email them for you.</p>
-  <p>To share a different session, find its ID with <code>openknow list</code> and add it: <code>openknow share ses_d7f6 --to friend@example.com</code>. The first few characters are enough.</p>
+  <p>To share a different session, find its ID with <code>openknow list</code> and add it: <code>openknow share 5108060d --to friend@example.com</code>. The first few characters are enough.</p>
+
+  <h2 id="chat">Share from inside a chat</h2>
+  <p>Add the OpenKnow skill once, and you can share without leaving Claude Code or OpenCode:</p>
+  <pre>openknow skill install</pre>
+  <p>Then start a new chat and ask to share it in your own words, or type:</p>
+  <ul>
+    <li><code>/openknow friend@example.com</code> in Claude Code</li>
+    <li><code>@openknow friend@example.com</code> in OpenCode</li>
+  </ul>
+  <p>The agent is told to preview the session, tell you what was redacted and who will be able to read it, and ask before it uploads anything. Leave out the email address to share with members only. You need to have connected the command to your account first (step 2 above).</p>
+  <p>The skill is one file in <code>~/.claude/skills/openknow</code>, which both apps read. After updating <code>openknow</code>, run the install again to update the skill. Delete the folder to remove it.</p>
 
   <h2 id="access">Who can see what</h2>
   <table>
@@ -66,6 +78,7 @@ curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/ope
 openknow grant LINK friend@example.com
 openknow grant LINK friend@example.com --revoke</pre>
   <p>Without a link, this changes the newest session in the current directory. Removing a member's email doesn't hide the session from them, because members can read every member's sessions.</p>
+  <p><strong>Shared with the wrong address?</strong> Open the session here and click <strong>Remove</strong> next to the address, or run the undo command that <code>openknow</code> printed when you shared. They lose access right away, but can keep anything they already read.</p>
 
   <h2 id="unshare">Unshare</h2>
   <pre>openknow unshare LINK</pre>
@@ -98,18 +111,19 @@ OPENKNOW_TOKEN=okt_…</pre>
       <tr><td><code>openknow share --to EMAIL</code></td><td>Share or update a session; repeat <code>--to</code> for more people</td></tr>
       <tr><td><code>openknow grant EMAIL</code></td><td>Add a reader; <code>--revoke</code> removes them</td></tr>
       <tr><td><code>openknow unshare</code></td><td>Permanently unshare a session</td></tr>
+      <tr><td><code>openknow skill install</code></td><td>Share from inside a Claude Code or OpenCode chat</td></tr>
       <tr><td><code>openknow help</code></td><td>Show all commands</td></tr>
     </tbody>
   </table>
-  <p><code>share</code>, <code>grant</code> and <code>unshare</code> use the newest session in the current directory unless you name one.</p>
+  <p><code>share</code>, <code>grant</code> and <code>unshare</code> use the chat they run in, or else the newest session in the current directory, unless you name one.</p>
 
   <h2 id="problems">Common problems</h2>
   <h3>The sign-in email didn't arrive</h3>
   <p>Check spam, and check that you used the address the session was shared with. We don't say whether an address has access, so a wrong one looks the same.</p>
   <h3>A link says "Nothing to see here"</h3>
   <p>You may be signed in with a different address, or the session was unshared. Ask the person who sent it which address they used.</p>
-  <h3>"No OpenCode sessions found"</h3>
-  <p>If your OpenCode database isn't in the usual place, set <code>OPENCODE_DB</code> to its path.</p>
+  <h3>"No sessions found"</h3>
+  <p>If your sessions aren't in the usual place, set <code>CLAUDE_CONFIG_DIR</code> to your Claude Code folder, or <code>OPENCODE_DB</code> to the path of your OpenCode database.</p>
 
   <h2 id="self-host">Host it yourself</h2>
   <p>OpenKnow is open source. The <a href="https://github.com/Status-Labs/openknow/blob/main/docs/self-hosting.md">self-hosting guide</a> covers running your own server, and the code is <a href="https://github.com/Status-Labs/openknow">on GitHub</a>.</p>

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Status-Labs/openknow/internal/trace"
 )
 
 // fixture builds a minimal OpenCode database with the columns the adapter reads.
@@ -79,16 +81,17 @@ func TestListSessions(t *testing.T) {
 	}
 }
 
-func TestFindSession(t *testing.T) {
+func TestMatch(t *testing.T) {
 	db := open(t)
-	if s, err := db.FindSession("ses_aaa2"); err != nil || s.ID != "ses_aaa2" {
-		t.Errorf("exact: %v %v", s, err)
-	}
-	if _, err := db.FindSession("ses_aaa"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
-		t.Errorf("want ambiguous error, got %v", err)
-	}
-	if _, err := db.FindSession("nope"); err == nil {
-		t.Error("want not found")
+	for ref, want := range map[string]string{
+		"ses_aaa2":  "ses_aaa2",
+		"ses_aaa":   "ses_aaa1,ses_aaa2",
+		"ses_child": "ses_aaa1", // a sub-agent's session stands for its parent
+		"nope":      "",
+	} {
+		if got, err := db.Match(ref); err != nil || strings.Join(got, ",") != want {
+			t.Errorf("%s: %v %v, want %s", ref, got, err, want)
+		}
 	}
 }
 
@@ -136,7 +139,7 @@ func TestLoadSession(t *testing.T) {
 
 func TestTruncate(t *testing.T) {
 	s := strings.Repeat("é", 10) // 20 bytes
-	got := truncate(s, 5)
+	got := trace.Truncate(s, 5)
 	if !strings.HasPrefix(got, "éé\n…[truncated 16 bytes]") {
 		t.Errorf("got %q", got)
 	}
