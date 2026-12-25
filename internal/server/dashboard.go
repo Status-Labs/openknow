@@ -30,12 +30,12 @@ type dashboardTrace struct {
 	Model     string
 	Messages  int
 	ToolCalls int
-	UpdatedAt time.Time
+	LastRun   time.Time
 	HasStats  bool // false for revisions uploaded before stats were stored
 	Stats     trace.Stats
 }
 
-// DashboardTraces returns the traces email may see that were last shared at or
+// DashboardTraces returns the traces email may see whose session last ran at or
 // after since, with the stats of their current revision.
 func (d *DB) DashboardTraces(ctx context.Context, email string, since time.Time) ([]dashboardTrace, error) {
 	rows, err := d.pool.Query(ctx, `SELECT t.owner_email, o.kind, t.agent, t.model, t.message_count, t.tool_count,
@@ -51,15 +51,30 @@ func (d *DB) DashboardTraces(ctx context.Context, email string, since time.Time)
 	var out []dashboardTrace
 	for rows.Next() {
 		var t dashboardTrace
+		var shared time.Time
 		if err := rows.Scan(&t.Owner, &t.OwnerKind, &t.Agent, &t.Model, &t.Messages, &t.ToolCalls,
-			&t.UpdatedAt, &t.HasStats, &t.Stats); err != nil {
+			&shared, &t.HasStats, &t.Stats); err != nil {
 			return nil, err
+		}
+		// The query can filter on the share date because a session never counts later than that.
+		t.LastRun = lastRun(t.Stats.EndedAt, shared)
+		if t.LastRun.Before(since) {
+			continue
 		}
 		// Older rows have no tool_count, but may have stats.
 		t.ToolCalls = max(t.ToolCalls, t.Stats.ToolCalls)
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// lastRun is when the session ended, or when it was shared if that's missing or
+// implausible: the CLI sends it, so it can come from a wrong clock.
+func lastRun(ended, shared time.Time) time.Time {
+	if ended.Year() < 2020 || ended.After(shared) {
+		return shared
+	}
+	return ended
 }
 
 type dashboardOption struct {
@@ -74,7 +89,7 @@ type personRow struct {
 	Sessions  int
 	Messages  int
 	ToolCalls int
-	LastShare time.Time
+	LastRun   time.Time
 }
 
 type breakdownRow struct {
@@ -137,7 +152,7 @@ var dashboardSorts = []struct {
 	key, label string
 	less       func(a, b personRow) int
 }{
-	{"recent", "Last shared", func(a, b personRow) int { return b.LastShare.Compare(a.LastShare) }},
+	{"recent", "Last active", func(a, b personRow) int { return b.LastRun.Compare(a.LastRun) }},
 	{"person", "Person", func(a, b personRow) int { return 0 }},
 	{"sessions", "Sessions", func(a, b personRow) int { return b.Sessions - a.Sessions }},
 	{"messages", "Messages", func(a, b personRow) int { return b.Messages - a.Messages }},
@@ -218,8 +233,8 @@ func summarize(traces []dashboardTrace, since, now time.Time) *dashboardView {
 		p.Sessions++
 		p.Messages += t.Messages
 		p.ToolCalls += t.ToolCalls
-		if t.UpdatedAt.After(p.LastShare) {
-			p.LastShare = t.UpdatedAt
+		if t.LastRun.After(p.LastRun) {
+			p.LastRun = t.LastRun
 		}
 		agents[cmp.Or(trace.Agents[t.Agent], t.Agent)]++
 		models[cmp.Or(t.Model, "Unknown")]++
@@ -287,7 +302,7 @@ func activity(traces []dashboardTrace, since, now time.Time) activityChart {
 	if since.IsZero() {
 		from = to
 		for _, t := range traces {
-			if day := startOfDay(t.UpdatedAt); day.Before(from) {
+			if day := startOfDay(t.LastRun); day.Before(from) {
 				from = day
 			}
 		}
@@ -317,7 +332,7 @@ func activity(traces []dashboardTrace, since, now time.Time) activityChart {
 	}
 	var largest int
 	for _, t := range traces {
-		i, ok := index[bucket(t.UpdatedAt)]
+		i, ok := index[bucket(t.LastRun)]
 		if !ok { // the database clock is a little ahead, past midnight
 			i = len(c.Bars) - 1
 		}

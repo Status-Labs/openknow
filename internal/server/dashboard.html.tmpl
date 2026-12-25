@@ -2,7 +2,7 @@
 {{- with .Dashboard}}
 <section class="page-head">
   <h1>Dashboard</h1>
-  <p class="lede">How the team uses coding agents, from the sessions you can see. Each session counts once, on the day it was last shared (UTC).</p>
+  <p class="lede">How the team uses coding agents, from the sessions you can see. Each session counts once, on the day it last ran (UTC).</p>
 </section>
 <nav class="periods" aria-label="Period">
   {{- range .Periods}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end -}}
@@ -55,7 +55,7 @@
     {{- range .Sorts}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end -}}
   </nav>
   <table class="people">
-    <thead><tr><th scope="col">Person</th><th scope="col">Sessions</th><th scope="col">Messages</th><th scope="col">Tool calls</th><th scope="col">Last shared</th></tr></thead>
+    <thead><tr><th scope="col">Person</th><th scope="col">Sessions</th><th scope="col">Messages</th><th scope="col">Tool calls</th><th scope="col">Last active</th></tr></thead>
     <tbody>
       {{- range .Persons}}
       <tr>
@@ -63,7 +63,7 @@
         <td data-label="Sessions">{{commas .Sessions}}</td>
         <td data-label="Messages">{{commas .Messages}}</td>
         <td data-label="Tool calls">{{commas .ToolCalls}}</td>
-        <td data-label="Last shared">{{day .LastShare}}</td>
+        <td data-label="Last active">{{day .LastRun}}</td>
       </tr>
       {{- end}}
     </tbody>

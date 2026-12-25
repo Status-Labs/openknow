@@ -67,6 +67,10 @@ func TestDashboard(t *testing.T) {
 	old := upload(bob, sampleTrace("ses_2", "old"))
 	exec(`UPDATE traces SET updated_at = now() - interval '45 days' WHERE id = $1`, old)
 	exec(`UPDATE revisions SET stats = '{}' WHERE trace_id = $1`, old)
+	// Shared today, but it last ran 45 days ago.
+	stale := sampleTrace("ses_7", "ran long ago")
+	stale.UpdatedAt = time.Now().AddDate(0, 0, -45)
+	upload(bob, stale)
 	// Unshared traces don't count.
 	if err := bob.Unshare(ctx, upload(bob, sampleTrace("ses_3", "gone"))); err != nil {
 		t.Fatal(err)
@@ -106,7 +110,7 @@ func TestDashboard(t *testing.T) {
 	}
 
 	_, body, _ = a.get("/dashboard?period=all")
-	wantTotals(t, body, "3", "2", "6", "4")
+	wantTotals(t, body, "4", "2", "7", "4")
 	if !strings.Contains(body, "missing for 1 session ") {
 		t.Error("no note about sessions without stats")
 	}
@@ -176,6 +180,21 @@ func TestDashboardIsForTheTeam(t *testing.T) {
 	}
 }
 
+func TestLastRun(t *testing.T) {
+	shared := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC)
+	ran := shared.AddDate(0, 0, -3)
+	for _, c := range []struct{ ended, want time.Time }{
+		{ran, ran},
+		{time.Time{}, shared},
+		{time.Unix(0, 0), shared},
+		{shared.AddDate(1, 0, 0), shared},
+	} {
+		if got := lastRun(c.ended, shared); !got.Equal(c.want) {
+			t.Errorf("lastRun(%s) = %s, want %s", c.ended, got, c.want)
+		}
+	}
+}
+
 func TestActivityBuckets(t *testing.T) {
 	now := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC) // a Friday
 	for _, c := range []struct {
@@ -189,7 +208,7 @@ func TestActivityBuckets(t *testing.T) {
 		{100, "week", 15, "Week of Sep 14, 2026"},
 		{1000, "month", 34, "Mar 2024"},
 	} {
-		traces := []dashboardTrace{{UpdatedAt: now.AddDate(0, 0, -c.daysAgo)}, {UpdatedAt: now}}
+		traces := []dashboardTrace{{LastRun: now.AddDate(0, 0, -c.daysAgo)}, {LastRun: now}}
 		got := activity(traces, time.Time{}, now)
 		var sum int
 		for _, b := range got.Bars {
