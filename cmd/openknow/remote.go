@@ -135,6 +135,8 @@ func cmdLogin(args []string, in io.Reader, out io.Writer) error {
 	fmt.Fprintln(out, st.dim("Token saved to "+path))
 	if me.Role == "guest" {
 		fmt.Fprintln(out, st.yellow("Note: guests can't share. Ask an admin to make you a member."))
+	} else {
+		fmt.Fprintln(out, st.dim("To share from inside Claude Code or OpenCode, run: openknow skill install"))
 	}
 	return nil
 }
@@ -171,7 +173,7 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, yes bool, in
 	st := newStyle(os.Stdout)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	prev, err := existingShare(ctx, client, t.SessionID)
+	prev, err := existingShare(ctx, client, t.Agent, t.SessionID)
 	if err != nil {
 		printFindings(out, st, findings)
 		if api.IsStatus(err, http.StatusUnauthorized) {

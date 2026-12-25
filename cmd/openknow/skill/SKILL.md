@@ -1,0 +1,59 @@
+---
+name: openknow
+description: Share the current chat session privately with OpenKnow, or change who can read it. Use when the user asks to share, send or publish this session, chat, conversation or trace with someone or with their team, to update an earlier share, or to add or remove a reader.
+argument-hint: "[email ...]"
+allowed-tools: Bash(openknow share --dry-run --no-open), Bash(openknow list)
+---
+<!-- Installed by `openknow skill install`, which also updates it. -->
+
+# Share this chat with OpenKnow
+
+`openknow` removes secrets it recognizes from a session and uploads it to a private server. Without a session ID it uses the chat it runs in, so don't look one up.
+
+People to share with, if any were given: $ARGUMENTS
+
+## Share or update
+
+1. Preview. This uploads nothing:
+
+   ```
+   openknow share --dry-run --no-open
+   ```
+
+2. Tell the user, briefly:
+   - the session title, and how many secrets were redacted and of what kind
+   - who will be able to read it: every member of their OpenKnow server, plus any email addresses they named
+   - the path of the preview file, in case they want to check it
+   - anything sensitive you know is in this chat that redaction could miss, such as customer data or private plans. Never repeat a secret's value.
+
+3. Ask whether to share it, and wait for the answer. Do this every time, even if they already asked you to share: they haven't seen the preview yet.
+
+4. Only after they say yes, with one `--to` for each address:
+
+   ```
+   openknow share --yes --to friend@example.com
+   ```
+
+   Leave out `--to` to share with the server's members only. Use only addresses the user gave you. Never guess one.
+
+5. Give them the link it prints. OpenKnow doesn't email it to anyone. Readers sign in with their email address.
+
+The upload is the chat so far. Sharing again later updates the same link.
+
+## Change who can read it
+
+Run these only when the user asks for exactly that:
+
+```
+openknow grant friend@example.com
+openknow grant friend@example.com --revoke
+```
+
+Don't run `openknow unshare` yourself. It's permanent, and the session can never be shared again. If the user wants it, explain that and give them the command to run.
+
+## If something goes wrong
+
+- **`openknow` isn't found:** the install steps are at https://openknow.dev/docs#start
+- **Not signed in, or the token is rejected:** ask the user to run `openknow login` with their server's address in their own terminal, for example `openknow login https://openknow.dev`. Never ask them to paste a token into this chat.
+- **The server refused the upload because it found secrets:** nothing was stored. Show what it reported and stop.
+- **Anything else:** show the error. Don't work around it.
