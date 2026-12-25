@@ -276,6 +276,27 @@ func purgeCmd(ctx context.Context, args []string) error {
 	})
 }
 
+// openMailer returns the configured way to send sign-in links.
+func openMailer(cfg server.Config, log *slog.Logger) (server.Mailer, error) {
+	smtpURL, wemailURL := os.Getenv("OPENKNOW_SMTP_URL"), os.Getenv("OPENKNOW_WEMAIL_URL")
+	switch {
+	case smtpURL != "" && wemailURL != "":
+		return nil, errors.New("set only one of OPENKNOW_SMTP_URL and OPENKNOW_WEMAIL_URL")
+	case smtpURL != "":
+		return server.NewSMTPMailer(smtpURL, os.Getenv("OPENKNOW_SMTP_FROM"))
+	case wemailURL != "":
+		return server.NewWeMailMailer(server.WeMailConfig{
+			URL:          wemailURL,
+			APIKey:       os.Getenv("OPENKNOW_WEMAIL_API_KEY"),
+			InboxID:      os.Getenv("OPENKNOW_WEMAIL_INBOX_ID"),
+			VercelBypass: os.Getenv("OPENKNOW_WEMAIL_VERCEL_BYPASS"),
+		})
+	case cfg.Dev():
+		return server.DevMailer{Log: log}, nil
+	}
+	return nil, errors.New("OPENKNOW_SMTP_URL or OPENKNOW_WEMAIL_URL is required unless OPENKNOW_BASE_URL is localhost")
+}
+
 func serve(ctx context.Context, log *slog.Logger) error {
 	base, err := baseURL()
 	if err != nil {
@@ -288,15 +309,9 @@ func serve(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 
-	var mailer server.Mailer
-	if smtpURL := os.Getenv("OPENKNOW_SMTP_URL"); smtpURL != "" {
-		if mailer, err = server.NewSMTPMailer(smtpURL, os.Getenv("OPENKNOW_SMTP_FROM")); err != nil {
-			return err
-		}
-	} else if cfg.Dev() {
-		mailer = server.DevMailer{Log: log}
-	} else {
-		return errors.New("OPENKNOW_SMTP_URL is required unless OPENKNOW_BASE_URL is localhost")
+	mailer, err := openMailer(cfg, log)
+	if err != nil {
+		return err
 	}
 
 	addr := listenAddr()

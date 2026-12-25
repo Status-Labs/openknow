@@ -17,6 +17,14 @@ type Mailer interface {
 	SendLoginLink(ctx context.Context, to, link string) error
 }
 
+const loginSubject = "Your OpenKnow sign-in link"
+
+func loginText(link string) string {
+	return "Sign in to OpenKnow:\n\n" + link + "\n\n" +
+		"This link works once and expires in 15 minutes.\n" +
+		"If you didn't ask to sign in, you can ignore this email.\n"
+}
+
 // DevMailer logs the link instead of sending it. It is only allowed when the
 // server's base URL is localhost.
 type DevMailer struct{ Log *slog.Logger }
@@ -65,18 +73,12 @@ func (m *SMTPMailer) SendLoginLink(ctx context.Context, to, link string) error {
 	msg := strings.Join([]string{
 		"From: OpenKnow <" + m.from + ">",
 		"To: " + to,
-		"Subject: Your OpenKnow sign-in link",
+		"Subject: " + loginSubject,
 		"Date: " + time.Now().UTC().Format(time.RFC1123Z),
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=utf-8",
 		"",
-		"Sign in to OpenKnow:",
-		"",
-		link,
-		"",
-		"This link works once and expires in 15 minutes.",
-		"If you didn't ask to sign in, you can ignore this email.",
-		"",
+		strings.ReplaceAll(loginText(link), "\n", "\r\n"),
 	}, "\r\n")
 
 	d := net.Dialer{Timeout: 15 * time.Second}
