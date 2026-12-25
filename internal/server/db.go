@@ -224,6 +224,9 @@ type session struct {
 	CSRF  string
 }
 
+// Team reports whether the user is a member or admin.
+func (s *session) Team() bool { return isTeam(s.Role) }
+
 func (d *DB) Session(ctx context.Context, hash string) (*session, error) {
 	var s session
 	err := d.pool.QueryRow(ctx, `SELECT s.email, u.role, s.csrf FROM web_sessions s
@@ -452,12 +455,14 @@ func (d *DB) Revisions(ctx context.Context, id string) ([]revisionRow, error) {
 	})
 }
 
-// VisibleTraces lists traces the user may see, newest first.
-func (d *DB) VisibleTraces(ctx context.Context, email string, limit int) ([]traceRow, error) {
+// VisibleTraces lists traces the user may see, newest first, optionally only
+// those of one owner.
+func (d *DB) VisibleTraces(ctx context.Context, email, owner string, limit int) ([]traceRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT `+traceCols+`,
 		  EXISTS (SELECT 1 FROM grants g WHERE g.trace_id = t.id AND g.email = $1)
 		FROM traces t JOIN users o ON o.email = t.owner_email
-		WHERE `+visibleTo+` ORDER BY t.updated_at DESC LIMIT $2`, email, limit)
+		WHERE ($3 = '' OR t.owner_email = $3) AND `+visibleTo+`
+		ORDER BY t.updated_at DESC LIMIT $2`, email, limit, owner)
 	if err != nil {
 		return nil, err
 	}

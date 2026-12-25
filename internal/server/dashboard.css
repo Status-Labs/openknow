@@ -1,0 +1,68 @@
+/* Dashboard. Charts have one series, so they only use --brand. */
+.periods { display: inline-flex; border: 1px solid var(--border-strong); margin-bottom: 16px; max-width: 100%; }
+.periods a, .sorts a { font: 500 12px/1.4 var(--font-mono); color: var(--muted); text-decoration: none; }
+.periods a { display: flex; align-items: center; min-height: 32px; padding: 0 12px; white-space: nowrap; }
+.periods a:hover { background: var(--subtle); color: var(--foreground); }
+.periods a[aria-current] { background: var(--foreground); color: var(--background); }
+.totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; margin: 0 0 16px; background: var(--border); border: 1px solid var(--border); }
+.totals div { background: var(--surface); padding: 14px 16px; }
+.totals dt { color: var(--muted); font-size: 13px; }
+.totals dd { margin: 2px 0 0; font-size: 26px; font-weight: 600; line-height: 1.3; letter-spacing: -0.02em; }
+.totals small { display: inline-block; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.panel { padding: 20px; min-width: 0; }
+.panel h2 { margin-bottom: 14px; scroll-margin-top: 76px; }
+.panel h2 small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.panel th { font-weight: 400; text-align: left; }
+.panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.panel thead th { color: var(--muted); font-size: 12px; }
+.panel th, .panel td { padding: 9px 0 9px 16px; border-bottom: 1px solid var(--border); }
+.panel th:first-child { padding-left: 0; }
+.panel tbody tr:last-child > * { border-bottom: 0; }
+.panel td, .panel thead th:not(:first-child) { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.chart { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; color: var(--muted); font-size: 12px; }
+.chart-y { display: flex; flex-direction: column; justify-content: space-between; text-align: right; line-height: 1; margin: -6px 0; }
+.chart-plot { position: relative; height: 160px; }
+.chart-plot svg { display: block; width: 100%; height: 100%; overflow: visible; touch-action: pan-y; }
+.chart-x { grid-column: 2; display: flex; justify-content: space-between; gap: 12px; }
+.col { fill: var(--brand); }
+.col.on { fill: var(--foreground); }
+.grid, .base { fill: none; stroke: var(--border); vector-effect: non-scaling-stroke; }
+.base { stroke: var(--border-strong); }
+.tip { position: absolute; top: -12px; display: grid; padding: 8px 10px; background: var(--background); border: 1px solid var(--border-strong); pointer-events: none; white-space: nowrap; line-height: 1.5; }
+.tip strong { color: var(--foreground); font-size: 13px; font-weight: 600; }
+.chart-data { margin-top: 14px; font-size: 13px; }
+.chart-data summary { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; width: fit-content; }
+.chart-data .scroll { max-height: 280px; overflow-y: auto; margin-top: 8px; padding-right: 12px; }
+
+.sorts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; font-size: 12px; color: var(--muted); align-items: center; }
+.sorts a:hover { color: var(--foreground); }
+.sorts a[aria-current] { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
+.people tbody th { overflow-wrap: anywhere; }
+
+.breakdowns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.breakdowns .card { margin: 0; }
+.breakdowns .card:last-child { grid-column: 1 / -1; }
+.bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; font-size: 13px; }
+.bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+.bar-name { overflow-wrap: anywhere; }
+.bar-count { font-variant-numeric: tabular-nums; }
+.bars svg { grid-column: 1 / -1; width: 100%; height: 6px; display: block; }
+
+@media (max-width: 640px) {
+  .periods { display: flex; }
+  .periods a { flex: 1; justify-content: center; padding: 0 4px; min-height: 44px; }
+  .sorts a { display: flex; align-items: center; min-height: 44px; }
+  .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .breakdowns { grid-template-columns: minmax(0, 1fr); }
+  .chart-data summary { display: flex; align-items: center; min-height: 44px; }
+  /* One block per person: the name, then labelled numbers. */
+  .people, .people tbody { display: block; }
+  .people thead { display: none; }
+  .people tr { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 16px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .people tbody tr:last-child { border-bottom: 0; }
+  .people tbody th, .people td { padding: 0; border: 0; }
+  .people tbody th { grid-column: 1 / -1; }
+  .people td { display: flex; justify-content: space-between; gap: 8px; }
+  .people td::before { content: attr(data-label); color: var(--muted); }
+}

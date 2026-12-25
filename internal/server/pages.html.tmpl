@@ -15,7 +15,8 @@
   <div class="bar-inner">
     <a class="brand" href="/"><span class="dot"></span>OpenKnow</a>
     <nav class="bar-nav" aria-label="Main">
-      {{- if .Session}}<a href="/"{{if eq .Title "Traces"}} aria-current="page"{{end}}>Traces</a>{{end}}
+      {{- if .Session}}<a href="/"{{if eq .Title "Traces"}} aria-current="page"{{end}}>Traces</a>
+      {{- if .Session.Team}} <a href="/dashboard"{{if eq .Title "Dashboard"}} aria-current="page"{{end}}>Dashboard</a>{{end}}{{end}}
       <a href="/docs"{{if eq .Title "Docs"}} aria-current="page"{{end}}>Docs</a>
     </nav>
     <div class="bar-title"></div>
@@ -26,6 +27,9 @@
         <div class="menu-pop">
           <div class="menu-who">{{.Email}}</div>
           <a href="/"{{if eq $.Title "Traces"}} aria-current="page"{{end}}>Traces</a>
+          {{- if .Team}}
+          <a href="/dashboard"{{if eq $.Title "Dashboard"}} aria-current="page"{{end}}>Dashboard</a>
+          {{- end}}
           <a href="/settings/tokens"{{if eq $.Title "API tokens"}} aria-current="page"{{end}}>API tokens</a>
           <a href="/docs"{{if eq $.Title "Docs"}} aria-current="page"{{end}}>Docs</a>
           <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
@@ -101,6 +105,9 @@
 <section class="page-head">
   <h1>Traces</h1>
   <p class="lede">{{if .Team}}Sessions shared by you and the rest of the team, plus any shared with you directly.{{else}}Sessions people have shared with you.{{end}}</p>
+  {{- if .Owner}}
+  <p class="fine">Only showing traces from <strong>{{.Owner}}</strong>. <a href="/">Show all</a></p>
+  {{- end}}
 </section>
 {{- if .Traces}}
 <ul class="trace-list">
@@ -122,7 +129,9 @@
 {{- else}}
 <section class="card empty-state">
   <h2>Nothing here yet</h2>
-  {{- if .CanUpload}}
+  {{- if .Owner}}
+  <p>There are no traces from <strong>{{.Owner}}</strong> that you can see.</p>
+  {{- else if .CanUpload}}
   <p>Share your first session from a terminal:</p>
   <pre class="snippet">openknow login {{.ServerURL}}
 openknow share --to friend@example.com</pre>

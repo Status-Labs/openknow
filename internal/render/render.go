@@ -51,6 +51,8 @@ type Page struct {
 	// Viewer is the signed-in reader (server only); CSRF protects sign-out.
 	Viewer string
 	CSRF   string
+	// Team adds the link to the team dashboard (server only).
+	Team bool
 	// Revisions lists every revision, newest first, for the picker (server
 	// only). The shown revision is Trace.Rev.
 	Revisions []Revision

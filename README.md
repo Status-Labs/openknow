@@ -6,8 +6,8 @@ keeps it on local disk or in any S3-compatible bucket, and tracks it in Postgres
 friend signs in with a magic email link to read it. Nothing is public.
 
 **Status:** early but working: private sharing, roles, bots, grants, unshare and
-revisions. It reads OpenCode sessions today; a Claude Code adapter, search and a team
-dashboard are planned.
+revisions. It reads OpenCode sessions today; a Claude Code adapter and search are
+planned.
 
 **Using it:** every server has a guide at `/docs`, e.g. <https://openknow.dev/docs>.
 
@@ -67,8 +67,9 @@ OPENKNOW_SERVER=https://… OPENKNOW_TOKEN=okt_… openknow share SESSION --yes
 ```
 
 Every trace is tagged with the coding agent that produced it (`opencode` for now), so
-stats can be broken down by agent later. Each revision also stores small stats
-(message, tool and redaction counts, duration) for the future dashboard.
+stats can be broken down by agent. Each revision also stores small stats (message,
+tool and redaction counts, duration). Members and admins see totals, activity and a
+per-person table at `/dashboard`, counting only the traces they can see.
 
 ### Tests
 
