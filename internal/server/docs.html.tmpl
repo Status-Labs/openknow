@@ -28,9 +28,11 @@
   <h2 id="start">Share your first session</h2>
   <p>OpenKnow reads <a href="https://opencode.ai">OpenCode</a> sessions today. You need to be a member of this server to share. If you're a guest, ask an admin to make you a member.</p>
   <h3>1. Install the command</h3>
-  <p>With <a href="https://go.dev/dl/">Go</a> installed:</p>
-  <pre>go install github.com/Status-Labs/openknow/cmd/openknow@latest</pre>
-  <p>If your shell can't find <code>openknow</code> afterwards, add <code>$(go env GOPATH)/bin</code> to your <code>PATH</code>.</p>
+  <p>On Linux or a Mac, paste this into a terminal:</p>
+  <pre>mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/openknow_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').tar.gz" | tar -xz -C ~/.local/bin openknow</pre>
+  <p>If your shell can't find <code>openknow</code> afterwards, add <code>~/.local/bin</code> to your <code>PATH</code>. To update later, run the same command again.</p>
+  <p>You can also <a href="https://github.com/Status-Labs/openknow/releases/latest">download it by hand</a>, or build it with <a href="https://go.dev/dl/">Go</a>: <code>go install github.com/Status-Labs/openknow/cmd/openknow@latest</code>.</p>
   <h3>2. Connect it to your account</h3>
   <p>Create a token under <a href="/settings/tokens">API tokens</a>, then run this and paste it when asked:</p>
   <pre>openknow login {{.ServerURL}}</pre>

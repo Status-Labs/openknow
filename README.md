@@ -9,7 +9,8 @@ friend signs in with a magic email link to read it. Nothing is public.
 revisions. It reads OpenCode sessions today; a Claude Code adapter and search are
 planned.
 
-**Using it:** every server has a guide at `/docs`, e.g. <https://openknow.dev/docs>.
+**Using it:** every server has a guide at `/docs`, e.g. <https://openknow.dev/docs>. It covers
+installing the CLI, which is on the [releases page](https://github.com/Status-Labs/openknow/releases/latest).
 
 **Hosting it:** see [`docs/self-hosting.md`](docs/self-hosting.md).
 
