@@ -20,7 +20,6 @@ import (
 	"time"
 
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
-	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/yuin/goldmark"
 	highlighting "github.com/yuin/goldmark-highlighting/v2"
@@ -72,10 +71,6 @@ func (p Page) LatestRev() int {
 	return p.Trace.Rev
 }
 
-// BaseCSS is the shared stylesheet (design tokens, layout, prose, code), used
-// by the server's other pages too.
-func BaseCSS() template.CSS { return template.CSS(styleCSS) + chromaCSS }
-
 var (
 	md = goldmark.New(
 		goldmark.WithExtensions(
@@ -98,16 +93,6 @@ var (
 
 	markerRe = regexp.MustCompile(`\[REDACTED:([a-z0-9_-]+)\]`)
 
-	chromaCSS = func() template.CSS {
-		var b strings.Builder
-		f := chromahtml.New(chromahtml.WithClasses(true))
-		_ = f.WriteCSS(&b, styles.Get("github"))
-		b.WriteString("\n@media (prefers-color-scheme: dark) {\n")
-		_ = f.WriteCSS(&b, styles.Get("github-dark"))
-		b.WriteString("}\n")
-		return template.CSS(b.String())
-	}()
-
 	tmpl = template.Must(template.New("page").Funcs(template.FuncMap{
 		"markdown":    markdown,
 		"plain":       plain,
@@ -129,9 +114,12 @@ var (
 			}
 			return a
 		},
-		"plural": plural,
-		"css":    BaseCSS,
-		"js":     func() template.JS { return template.JS(appJS) },
+		"plural":      plural,
+		"css":         BaseCSS,
+		"serverCSS":   ServerCSS,
+		"themeJS":     ThemeJS,
+		"themePicker": ThemePicker,
+		"js":          func() template.JS { return template.JS(appJS) },
 	}).Parse(pageTmpl))
 )
 

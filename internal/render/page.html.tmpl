@@ -7,9 +7,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 {{- end}}
 <meta name="referrer" content="no-referrer">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0a0a">
 <title>{{.Trace.Title}}{{if .Preview}} · preview{{end}} · OpenKnow</title>
-<style{{if .Nonce}} nonce="{{.Nonce}}"{{end}}>{{css}}</style>
+<style{{if .Nonce}} nonce="{{.Nonce}}"{{end}}>{{if .Preview}}{{css}}{{else}}{{serverCSS}}{{end}}</style>
+<script{{if .Nonce}} nonce="{{.Nonce}}"{{end}}>{{themeJS}}</script>
 </head>
 <body>
 {{- $t := .Trace}}
@@ -119,7 +121,7 @@
         {{- range $m.Tools}}
         <details class="tool{{if .Error}} is-error{{end}}">
           <summary>
-            <span class="status" aria-label="{{if .Error}}error{{else}}ok{{end}}"></span>
+            <span class="status" role="img" aria-label="{{if .Error}}error{{else}}ok{{end}}"></span>
             <span class="t-name">{{.Name}}</span>
             <span class="t-arg">{{toolArg .}}</span>
             <span class="t-meta">{{toolMeta .}}</span>
@@ -157,6 +159,7 @@
 <footer class="foot">
   <span>{{if .Preview}}Preview generated locally{{else}}Shared privately with OpenKnow{{end}} · redacted before sharing</span>
   <span class="keys"><kbd>j</kbd><kbd>k</kbd> move · <kbd>e</kbd> expand tools</span>
+  {{themePicker}}
 </footer>
 <div class="toast" role="status" aria-live="polite"></div>
 <script{{if .Nonce}} nonce="{{.Nonce}}"{{end}}>{{js}}</script>

@@ -19,6 +19,8 @@ import (
 	"runtime/debug"
 	"strings"
 	"time"
+
+	"github.com/Status-Labs/openknow/internal/render"
 )
 
 // Config holds runtime settings, mostly from the environment.
@@ -64,6 +66,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok\n")) }) //nolint:errcheck
 	mux.HandleFunc("GET /readyz", s.handleReady)
 
+	mux.HandleFunc("GET /assets/fonts/{file}", s.handleFont)
+
 	// API (bearer token).
 	mux.HandleFunc("GET /api/me", s.withAPIUser(s.handleMe))
 	mux.HandleFunc("POST /api/traces", s.withAPIUser(s.handleUpload))
@@ -106,6 +110,19 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("ready\n")) //nolint:errcheck
 }
 
+// handleFont serves the embedded web fonts, the only public static files.
+func (s *Server) handleFont(w http.ResponseWriter, r *http.Request) {
+	data, err := render.Fonts.ReadFile("fonts/" + r.PathValue("file"))
+	if err != nil {
+		s.notFound(w, r, nil)
+		return
+	}
+	w.Header().Set("Content-Type", "font/woff2")
+	// File names carry the font's version, so they never change.
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Write(data) //nolint:errcheck
+}
+
 // RunCleanup deletes expired tokens and sessions periodically until ctx ends.
 func (s *Server) RunCleanup(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
@@ -138,7 +155,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		nonce := randomToken(16)
 		h := w.Header()
 		h.Set("Content-Security-Policy", fmt.Sprintf(
-			"default-src 'none'; img-src 'self' data:; style-src 'nonce-%s'; script-src 'nonce-%s'; "+
+			"default-src 'none'; img-src 'self' data:; font-src 'self'; style-src 'nonce-%s'; script-src 'nonce-%s'; "+
 				"form-action 'self'; base-uri 'none'; frame-ancestors 'none'", nonce, nonce))
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")

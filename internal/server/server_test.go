@@ -261,6 +261,22 @@ func TestShareAndViewFlow(t *testing.T) {
 	}
 }
 
+func TestFonts(t *testing.T) {
+	b := setup(t).browser()
+	code, body, h := b.get("/assets/fonts/geist-5.3.1.woff2")
+	if code != 200 || !strings.HasPrefix(body, "wOF2") || h.Get("Content-Type") != "font/woff2" {
+		t.Errorf("font: %d %q", code, h.Get("Content-Type"))
+	}
+	if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "font-src 'self';") || strings.Contains(csp, "unsafe") {
+		t.Errorf("csp: %s", csp)
+	}
+	for _, path := range []string{"/assets/fonts/", "/assets/fonts/nope.woff2", "/assets/fonts/..%2ftheme.css", "/assets/fonts/%2e%2e%2f%2e%2e%2frender.go", "/assets/", "/assets/theme.css"} {
+		if code, _, h := b.get(path); code != 404 || h.Get("Cache-Control") != "private, no-store" {
+			t.Errorf("%s: %d %q", path, code, h.Get("Cache-Control"))
+		}
+	}
+}
+
 func TestLoginDoesNotRevealAccounts(t *testing.T) {
 	e := setup(t)
 	b := e.browser()

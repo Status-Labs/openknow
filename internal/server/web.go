@@ -49,8 +49,10 @@ type pages struct {
 
 func newPages() *pages {
 	funcs := template.FuncMap{
-		"iso":  func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"date": func(t time.Time) string { return t.UTC().Format("Jan 2, 2006 15:04 UTC") },
+		"iso":         func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"date":        func(t time.Time) string { return t.UTC().Format("Jan 2, 2006 15:04 UTC") },
+		"themeJS":     render.ThemeJS,
+		"themePicker": render.ThemePicker,
 	}
 	base := template.Must(template.New("pages").Funcs(funcs).Parse(pagesTmpl))
 	p := &pages{byName: map[string]*template.Template{}}
@@ -62,7 +64,7 @@ func newPages() *pages {
 	return p
 }
 
-var css = render.BaseCSS() + template.CSS(pagesCSS)
+var css = render.ServerCSS() + template.CSS(pagesCSS)
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name string, d pageData) {
 	d.Nonce = nonceFrom(r)
