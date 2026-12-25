@@ -58,7 +58,7 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os=${target%/*} arch=${target#*/}
             mkdir -p "build/$os-$arch"
-            GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "build/$os-$arch/openknow" ./cmd/openknow
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=$GITHUB_REF_NAME" -o "build/$os-$arch/openknow" ./cmd/openknow
             cp LICENSE "build/$os-$arch/"
             tar -czf "dist/openknow_${os}_${arch}.tar.gz" -C "build/$os-$arch" openknow LICENSE
           done
