@@ -44,6 +44,8 @@ type pageData struct {
 	CanUpload bool
 	Team      bool // member or admin: sees the whole team's traces
 	ServerURL string
+	Owner     string // home: only this person's traces
+	Dashboard *dashboardView
 }
 
 type pages struct {
@@ -54,12 +56,15 @@ func newPages() *pages {
 	funcs := template.FuncMap{
 		"iso":         func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 		"date":        func(t time.Time) string { return t.UTC().Format("Jan 2, 2006 15:04 UTC") },
+		"day":         func(t time.Time) string { return t.UTC().Format("Jan 2, 2006") },
+		"commas":      commas,
+		"plural":      plural,
 		"themeJS":     render.ThemeJS,
 		"themePicker": render.ThemePicker,
 	}
-	base := template.Must(template.New("pages").Funcs(funcs).Parse(pagesTmpl + docsTmpl))
+	base := template.Must(template.New("pages").Funcs(funcs).Parse(pagesTmpl + docsTmpl + dashboardTmpl))
 	p := &pages{byName: map[string]*template.Template{}}
-	for _, name := range []string{"login", "sent", "confirm", "expired", "home", "tokens", "docs", "error"} {
+	for _, name := range []string{"login", "sent", "confirm", "expired", "home", "dashboard", "tokens", "docs", "error"} {
 		t := template.Must(base.Clone())
 		template.Must(t.New("body").Parse(`{{template "` + name + `-body" .}}`))
 		p.byName[name] = t
@@ -67,7 +72,7 @@ func newPages() *pages {
 	return p
 }
 
-var css = render.ServerCSS() + template.CSS(pagesCSS)
+var css = render.ServerCSS() + template.CSS(pagesCSS+dashboardCSS)
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name string, d pageData) {
 	d.Nonce = nonceFrom(r)
@@ -102,14 +107,15 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request, sess *sessio
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	traces, err := s.db.VisibleTraces(r.Context(), sess.Email, 100)
+	owner := normalizeEmail(r.URL.Query().Get("owner"))
+	traces, err := s.db.VisibleTraces(r.Context(), sess.Email, owner, 100)
 	if err != nil {
 		s.log.Error("list traces", "err", err)
 		s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "Please try again in a moment.")
 		return
 	}
 	s.render(w, r, http.StatusOK, "home", pageData{
-		Title: "Traces", Wide: true, Session: sess, Traces: traces,
+		Title: "Traces", Wide: true, Session: sess, Traces: traces, Owner: owner,
 		CanUpload: canUpload(sess.Role), Team: isTeam(sess.Role), ServerURL: s.cfg.BaseURL.String(),
 	})
 }
@@ -165,7 +171,7 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, sess *sessi
 	for _, v := range revs {
 		picker = append(picker, render.Revision{Rev: v.Rev, Messages: v.Messages, At: v.CreatedAt})
 	}
-	page, err := render.HTML(render.Page{Trace: t, Nonce: nonceFrom(r), Viewer: sess.Email, CSRF: sess.CSRF,
+	page, err := render.HTML(render.Page{Trace: t, Nonce: nonceFrom(r), Viewer: sess.Email, CSRF: sess.CSRF, Team: sess.Team(),
 		Revisions: picker, Now: s.now()})
 	if err != nil {
 		s.log.Error("render trace", "err", err)

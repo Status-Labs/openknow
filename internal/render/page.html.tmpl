@@ -19,7 +19,7 @@
   <div class="bar-inner">
     <a class="brand" href="{{if .Preview}}#top{{else}}/{{end}}" aria-label="OpenKnow home"><span class="dot"></span>OpenKnow</a>
     {{- if not .Preview}}
-    <nav class="bar-nav" aria-label="Main"><a href="/">Traces</a> <a href="/docs">Docs</a></nav>
+    <nav class="bar-nav" aria-label="Main"><a href="/">Traces</a>{{if .Team}} <a href="/dashboard">Dashboard</a>{{end}} <a href="/docs">Docs</a></nav>
     {{- end}}
     <div class="bar-title" title="{{$t.Title}}">{{$t.Title}}</div>
     <div class="bar-actions">
@@ -47,6 +47,9 @@
         <div class="menu-pop">
           <div class="menu-who">{{.Viewer}}</div>
           <a href="/">Traces</a>
+          {{- if .Team}}
+          <a href="/dashboard">Dashboard</a>
+          {{- end}}
           <a href="/settings/tokens">API tokens</a>
           <a href="/docs">Docs</a>
           <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>

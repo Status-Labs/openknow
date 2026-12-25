@@ -1,0 +1,126 @@
+{{define "dashboard-body"}}
+{{- with .Dashboard}}
+<section class="page-head">
+  <h1>Dashboard</h1>
+  <p class="lede">How the team uses coding agents, from the sessions you can see. Each session counts once, on the day it last ran (UTC).</p>
+</section>
+<nav class="periods" aria-label="Period">
+  {{- range .Periods}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end -}}
+</nav>
+{{- if not .Sessions}}
+<section class="card empty-state">
+  <h2>No sessions in {{.Period}}</h2>
+  <p>Sessions show up here once someone on the team shares them with <code>openknow share</code>.</p>
+</section>
+{{- else}}
+<dl class="totals">
+  <div><dt>Sessions</dt><dd>{{commas .Sessions}}</dd></div>
+  <div><dt>Active people</dt><dd>{{commas .People}}{{if .Bots}} <small>+ {{plural .Bots "bot"}}</small>{{end}}</dd></div>
+  <div><dt>Messages</dt><dd>{{commas .Messages}}</dd></div>
+  <div><dt>Tool calls</dt><dd>{{commas .ToolCalls}}</dd></div>
+</dl>
+
+{{- with .Activity}}
+<section class="card panel" aria-labelledby="activity">
+  <h2 id="activity">Sessions per {{.Every}}</h2>
+  <div class="chart" data-chart>
+    <div class="chart-y" aria-hidden="true"><span>{{commas .Top}}</span>{{if .Mid}}<span>{{commas .Mid}}</span>{{end}}<span>0</span></div>
+    <div class="chart-plot">
+      <svg viewBox="0 0 {{len .Bars}} 100" preserveAspectRatio="none" tabindex="0" role="img" aria-label="Sessions per {{.Every}}, {{.First}} to {{.Last}}. Use the arrow keys to read values, or open the table below.">
+        <path class="grid" d="M0 0H{{len .Bars}}{{if .Mid}}M0 50H{{len .Bars}}{{end}}"/>
+        {{- range .Bars}}
+        <rect class="col" x="{{.X}}" y="{{.Y}}" width="0.8" height="{{.H}}" data-label="{{.Label}}" data-value="{{plural .Sessions "session"}}" data-more="{{plural .Messages "message"}}"/>
+        {{- end}}
+        <path class="base" d="M0 100H{{len .Bars}}"/>
+      </svg>
+      <div class="tip" role="status" hidden><strong></strong><span></span><span></span></div>
+    </div>
+    <div class="chart-x" aria-hidden="true"><span>{{.First}}</span>{{if gt (len .Bars) 1}}<span>{{.Last}}</span>{{end}}</div>
+  </div>
+  <details class="chart-data">
+    <summary>Show as a table</summary>
+    <div class="scroll" tabindex="0" role="region" aria-label="Activity table">
+      <table>
+        <thead><tr><th scope="col">Date</th><th scope="col">Sessions</th><th scope="col">Messages</th></tr></thead>
+        <tbody>{{range .Bars}}<tr><th scope="row">{{.Label}}</th><td>{{commas .Sessions}}</td><td>{{commas .Messages}}</td></tr>{{end}}</tbody>
+      </table>
+    </div>
+  </details>
+</section>
+{{- end}}
+
+<section class="card panel" aria-labelledby="people">
+  <h2 id="people">People</h2>
+  <nav class="sorts" aria-label="Sort people by"><span>Sort by</span>
+    {{- range .Sorts}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end -}}
+  </nav>
+  <table class="people">
+    <thead><tr><th scope="col">Person</th><th scope="col">Sessions</th><th scope="col">Messages</th><th scope="col">Tool calls</th><th scope="col">Last active</th></tr></thead>
+    <tbody>
+      {{- range .Persons}}
+      <tr>
+        <th scope="row"><a href="{{.URL}}">{{.Email}}</a>{{if .Bot}} <span class="chip chip-bot">bot</span>{{end}}</th>
+        <td data-label="Sessions">{{commas .Sessions}}</td>
+        <td data-label="Messages">{{commas .Messages}}</td>
+        <td data-label="Tool calls">{{commas .ToolCalls}}</td>
+        <td data-label="Last active">{{day .LastRun}}</td>
+      </tr>
+      {{- end}}
+    </tbody>
+  </table>
+</section>
+
+<div class="breakdowns">
+  {{- range .Breakdown}}
+  <section class="card panel">
+    <h2>{{.Title}} <small>by {{.Unit}}</small></h2>
+    {{- if .Rows}}
+    <ul class="bars">
+      {{- range .Rows}}
+      <li><span class="bar-name">{{.Name}}</span><span class="bar-count">{{commas .Count}}</span>
+        <svg viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect class="col" width="{{.Pct}}" height="1"/></svg></li>
+      {{- end}}
+    </ul>
+    {{- else}}<p class="fine">None recorded.</p>{{end}}
+    {{- if .Note}}<p class="fine">{{.Note}}</p>{{end}}
+  </section>
+  {{- end}}
+</div>
+<script nonce="{{$.Nonce}}">
+(() => {
+  const plot = document.querySelector(".chart-plot");
+  const svg = plot.querySelector("svg"), tip = plot.querySelector(".tip");
+  const bars = [...svg.querySelectorAll(".col")];
+  let at = -1;
+  const show = (i) => {
+    if (at >= 0) bars[at].classList.remove("on");
+    at = i;
+    tip.hidden = i < 0;
+    if (i < 0) return;
+    const { label, value, more } = bars[i].dataset;
+    bars[i].classList.add("on");
+    [value, more, label].forEach((text, n) => { tip.children[n].textContent = text; });
+    const x = (i + 0.5) / bars.length * plot.clientWidth - tip.offsetWidth / 2;
+    tip.style.left = Math.max(0, Math.min(x, plot.clientWidth - tip.offsetWidth)) + "px";
+  };
+  const point = (e) => {
+    const box = svg.getBoundingClientRect();
+    show(Math.max(0, Math.min(bars.length - 1, Math.floor((e.clientX - box.left) / box.width * bars.length))));
+  };
+  svg.addEventListener("pointermove", point);
+  svg.addEventListener("pointerdown", point);
+  svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") show(-1); });
+  svg.addEventListener("focus", () => { if (at < 0) show(bars.length - 1); });
+  svg.addEventListener("blur", () => show(-1));
+  svg.addEventListener("keydown", (e) => {
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: bars.length - 1 }[e.key];
+    if (e.key === "Escape") show(-1);
+    if (to === undefined) return;
+    e.preventDefault();
+    show(Math.max(0, Math.min(bars.length - 1, to)));
+  });
+})();
+</script>
+{{- end}}
+{{- end}}
+{{end}}
