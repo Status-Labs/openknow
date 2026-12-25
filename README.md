@@ -116,6 +116,15 @@ openknow-server purge TRACE_ID                  # admin: delete the content from
 
 If a secret leaked, rotate it first, then unshare and purge.
 
+## Theme
+
+Pages use the design shared by Status Labs apps, dark by default. The Dark / Light
+picker in the footer saves the choice in the browser. Colors, fonts and corners are
+CSS variables in `internal/render/theme.css`; use those, not raw values.
+
+The server serves the Geist fonts itself. Local previews use your system fonts, so
+they never request anything.
+
 ## Layout
 
 ```text
@@ -127,5 +136,5 @@ internal/server/     API, magic-link auth, pages, Postgres, disk + S3 storage
 internal/trace/      normalized trace format + content hash
 internal/opencode/   OpenCode SQLite reader
 internal/redact/     secret redaction (shared by CLI and server)
-internal/render/     trace page (html/template + embedded CSS/JS)
+internal/render/     trace page and the shared theme (html/template + embedded CSS/JS/fonts)
 ```

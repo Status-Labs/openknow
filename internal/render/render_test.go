@@ -37,6 +37,13 @@ func sample() *trace.Trace {
 
 func TestNoScriptInjection(t *testing.T) {
 	html := page(t, Page{Trace: sample()})
+	// Our theme script runs in <head>, before any trace content but the title.
+	// Take out exactly that one, so every other <script> still counts.
+	theme := "<script>" + themeJS + "</script>"
+	if n := strings.Count(html, theme); n != 1 {
+		t.Fatalf("want exactly 1 theme script, got %d", n)
+	}
+	html = strings.Replace(html, theme, "", 1)
 	// Everything before our own trailing <script> comes from the template and
 	// (escaped or sanitized) trace content.
 	body := html[:strings.LastIndex(html, "<script")]
@@ -92,6 +99,22 @@ func TestServerModeUsesNonce(t *testing.T) {
 	}
 	if !strings.Contains(html, "rev 3") || !strings.Contains(html, "data-copy-link") {
 		t.Error("server header missing rev / copy link")
+	}
+}
+
+func TestFontsOnlyFromServer(t *testing.T) {
+	if html := page(t, Page{Trace: sample(), Preview: true}); strings.Contains(html, "url(") || strings.Contains(html, "@font-face") {
+		t.Error("a local preview must not request anything")
+	}
+	html := page(t, Page{Trace: sample(), Nonce: "abc123"})
+	files, _ := Fonts.ReadDir("fonts")
+	if len(files) != 2 || strings.Count(html, "url(") != 2 {
+		t.Fatalf("want 2 fonts, got %d embedded and %d linked", len(files), strings.Count(html, "url("))
+	}
+	for _, f := range files {
+		if !strings.Contains(html, `url("/assets/fonts/`+f.Name()+`")`) {
+			t.Errorf("%s isn't linked", f.Name())
+		}
 	}
 }
 

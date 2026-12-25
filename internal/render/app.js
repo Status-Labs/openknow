@@ -13,6 +13,7 @@
     try { await navigator.clipboard.writeText(text); toast(done); }
     catch { toast("Couldn't copy, so copy the address bar instead"); }
   };
+  const smooth = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
   const pageURL = () => location.href.split("#")[0];
 
   // Local times, e.g. "Dec 22, 8:01 PM".
@@ -36,7 +37,7 @@
     current = i;
     const el = msgs[i];
     el.classList.add("current");
-    if (scroll) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scroll) el.scrollIntoView({ behavior: smooth, block: "start" });
     history.replaceState(null, "", "#" + el.id);
   };
   const fromHash = () => {
