@@ -19,8 +19,8 @@ const rawPrefix = "raw/"
 // objectKey names a stored revision so that people can find it by hand and DuckDB
 // can skip what a query doesn't need, by reading date and owner as columns:
 //
-//	raw/sessions/date=2026-12-26/owner=ben@example.com/claude-code.fix-login.<id>.r0002.<random>.json
-//	raw/notes/date=2026-12-26/owner=ben@example.com/bug.fix-login.<id>.r0001.<random>.json
+//	raw/sessions/date=2026-12-26/owner=alice@example.com/claude-code.fix-login.<id>.r0002.<random>.json
+//	raw/notes/date=2026-12-26/owner=alice@example.com/bug.fix-login.<id>.r0001.<random>.json
 //
 // The date is when the revision was uploaded (UTC), so new files only ever appear
 // under the newest date. Who can read a trace isn't in the key, because that

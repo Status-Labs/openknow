@@ -3,8 +3,8 @@
 The server stores each uploaded revision as one JSON file that never changes:
 
 ```
-raw/sessions/date=2026-12-26/owner=ben@example.com/claude-code.fix-login.<trace id>.r0002.<random>.json
-raw/notes/date=2026-12-26/owner=ben@example.com/bug.checkout-hangs.<trace id>.r0001.<random>.json
+raw/sessions/date=2026-12-26/owner=alice@example.com/claude-code.fix-login.<trace id>.r0002.<random>.json
+raw/notes/date=2026-12-26/owner=alice@example.com/bug.checkout-hangs.<trace id>.r0001.<random>.json
 lake/                                    not used by the server; keep DuckLake's files here
 ```
 
