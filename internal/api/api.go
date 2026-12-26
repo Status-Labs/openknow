@@ -26,6 +26,9 @@ const MaxUploadBytes = 10 << 20
 type UploadRequest struct {
 	Trace  *trace.Trace `json:"trace"`
 	Grants []string     `json:"grants,omitempty"`
+	// Team lets every member read the trace. Leaving it out never takes that
+	// access away; use GrantsRequest for that.
+	Team bool `json:"team,omitempty"`
 }
 
 // UploadResponse is returned by POST /api/traces.
@@ -36,6 +39,7 @@ type UploadResponse struct {
 	Created   bool     `json:"created"`   // first share of this session
 	Unchanged bool     `json:"unchanged"` // content matched the current revision
 	Grants    []string `json:"grants"`
+	Team      bool     `json:"team"`
 }
 
 // Me is returned by GET /api/me.
@@ -57,22 +61,31 @@ type TraceInfo struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	Unshared  bool      `json:"unshared"`
 	Grants    []string  `json:"grants"`
+	Team      bool      `json:"team"`
 }
 
 // TraceList is returned by GET /api/traces.
 type TraceList struct {
 	Traces []TraceInfo `json:"traces"`
+	// PrivateByDefault is false on servers from before v0.3, which show every
+	// share to all members whatever the CLI asks for.
+	PrivateByDefault bool `json:"private_by_default"`
+	// BotDefaultTeam means the caller is a bot, so a new trace of theirs goes to
+	// the team unless they name someone: nobody could read it otherwise.
+	BotDefaultTeam bool `json:"bot_default_team,omitempty"`
 }
 
 // GrantsRequest is the body of POST /api/traces/{id}/grants.
 type GrantsRequest struct {
 	Add    []string `json:"add,omitempty"`
 	Remove []string `json:"remove,omitempty"`
+	Team   *bool    `json:"team,omitempty"` // nil leaves team access as it is
 }
 
-// GrantsResponse lists a trace's readers after a change.
+// GrantsResponse says who can read a trace after a change.
 type GrantsResponse struct {
 	Grants []string `json:"grants"`
+	Team   bool     `json:"team"`
 }
 
 // Error is the JSON error body for non-2xx responses.
@@ -123,6 +136,12 @@ func (c *Client) Upload(ctx context.Context, req *UploadRequest) (*UploadRespons
 // MyTraces lists the caller's traces, optionally filtered by agent and
 // session id.
 func (c *Client) MyTraces(ctx context.Context, agent, sessionID string) ([]TraceInfo, error) {
+	out, err := c.TraceList(ctx, agent, sessionID)
+	return out.Traces, err
+}
+
+// TraceList is MyTraces with what the server says about itself.
+func (c *Client) TraceList(ctx context.Context, agent, sessionID string) (*TraceList, error) {
 	q := url.Values{}
 	if agent != "" {
 		q.Set("agent", agent)
@@ -135,13 +154,13 @@ func (c *Client) MyTraces(ctx context.Context, agent, sessionID string) ([]Trace
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	return out.Traces, c.do(ctx, http.MethodGet, path, nil, &out)
+	return &out, c.do(ctx, http.MethodGet, path, nil, &out)
 }
 
-// Grants adds and removes readers on one of the caller's traces.
-func (c *Client) Grants(ctx context.Context, id string, req *GrantsRequest) ([]string, error) {
+// Grants changes who can read one of the caller's traces.
+func (c *Client) Grants(ctx context.Context, id string, req *GrantsRequest) (*GrantsResponse, error) {
 	var out GrantsResponse
-	return out.Grants, c.do(ctx, http.MethodPost, "/api/traces/"+id+"/grants", req, &out)
+	return &out, c.do(ctx, http.MethodPost, "/api/traces/"+id+"/grants", req, &out)
 }
 
 // Unshare permanently unshares one of the caller's traces.

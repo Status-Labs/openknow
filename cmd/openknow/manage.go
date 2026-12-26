@@ -51,14 +51,38 @@ func sharedSessions() map[string]api.TraceInfo {
 
 // existingShare returns the caller's trace for a session, or nil.
 func existingShare(ctx context.Context, c *api.Client, agent, sessionID string) (*api.TraceInfo, error) {
-	list, err := c.MyTraces(ctx, agent, sessionID)
+	list, err := c.TraceList(ctx, agent, sessionID)
+	if err != nil || len(list.Traces) == 0 {
+		return nil, err
+	}
+	return &list.Traces[0], nil
+}
+
+// sharePlan is what uploading a session would do.
+type sharePlan struct {
+	prev    *api.TraceInfo // nil if it isn't shared yet
+	private bool           // false on old servers, which show everything to every member
+	// Who could read it afterwards, besides the owner.
+	team   bool
+	grants []string
+}
+
+// planShare works out who could read a session once it's uploaded with these
+// options, counting anyone it's already shared with.
+func planShare(ctx context.Context, c *api.Client, agent, sessionID string, to []string, team bool) (*sharePlan, error) {
+	list, err := c.TraceList(ctx, agent, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	if len(list) == 0 {
-		return nil, nil
+	p := &sharePlan{private: list.PrivateByDefault, team: team || !list.PrivateByDefault, grants: mergeEmails(nil, to)}
+	if len(list.Traces) > 0 {
+		p.prev = &list.Traces[0]
+		p.team = p.team || p.prev.Team
+		p.grants = mergeEmails(p.prev.Grants, to)
+	} else if list.BotDefaultTeam && len(to) == 0 {
+		p.team = true
 	}
-	return &list[0], nil
+	return p, nil
 }
 
 var (
@@ -140,17 +164,28 @@ func splitRefAndEmails(args []string) (string, []string, error) {
 	return ref, list, nil
 }
 
-func readersText(grants []string) string {
-	if len(grants) == 0 {
-		return "only you"
+// readersText says who can read a trace, in full: it's what people check before
+// they upload.
+func readersText(team bool, grants []string) string {
+	who := strings.Join(grants, ", ")
+	switch {
+	case team && who != "":
+		return "every member of this server, plus " + who
+	case team:
+		return "every member of this server"
+	case who != "":
+		return "you and " + who
 	}
-	return "you + " + strings.Join(grants, ", ")
+	return "only you"
 }
 
-// undoText is the command that takes back access just given to list, or "" if
-// all of them could already read the trace.
-func undoText(url string, before, list []string) string {
+// undoText is the command that takes back access just given to list and, with
+// team, to every member. It's "" if nobody new got access.
+func undoText(url string, team bool, before, list []string) string {
 	var added []string
+	if team {
+		added = append(added, "--team")
+	}
 	for _, e := range list {
 		if !slices.Contains(before, e) {
 			added = append(added, e)
@@ -159,12 +194,13 @@ func undoText(url string, before, list []string) string {
 	if len(added) == 0 {
 		return ""
 	}
-	return "Wrong address? Undo: openknow grant " + url + " " + strings.Join(added, " ") + " --revoke"
+	return "Shared by mistake? Undo: openknow grant " + url + " " + strings.Join(added, " ") + " --revoke"
 }
 
 func cmdGrant(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("grant", flag.ContinueOnError)
 	revoke := fs.Bool("revoke", false, "remove these readers instead of adding them")
+	team := fs.Bool("team", false, "every member of the server")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -173,8 +209,8 @@ func cmdGrant(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if len(list) == 0 {
-		return errors.New("usage: openknow grant [trace] EMAIL... [--revoke]")
+	if len(list) == 0 && !*team {
+		return errors.New("usage: openknow grant [trace] EMAIL...|--team [--revoke]")
 	}
 	_, c, err := signedIn()
 	if err != nil {
@@ -190,7 +226,11 @@ func cmdGrant(args []string, out io.Writer) error {
 	if *revoke {
 		req = &api.GrantsRequest{Remove: list}
 	}
-	grants, err := c.Grants(ctx, t.ID, req)
+	if *team {
+		on := !*revoke
+		req.Team = &on
+	}
+	access, err := c.Grants(ctx, t.ID, req)
 	if err != nil {
 		if api.IsStatus(err, http.StatusConflict) {
 			return errors.New("that trace was unshared; unsharing is permanent")
@@ -202,13 +242,17 @@ func cmdGrant(args []string, out io.Writer) error {
 	if *revoke {
 		verb = "Revoked"
 	}
-	fmt.Fprintf(out, "%s %s %s\n", st.green("✓"), verb, strings.Join(list, ", "))
+	who := []string(list)
+	if *team {
+		who = append(who, "every member")
+	}
+	fmt.Fprintf(out, "%s %s %s\n", st.green("✓"), verb, strings.Join(who, ", "))
 	st.label(out, "Trace", st.bold(t.Title))
-	st.label(out, "Readers", readersText(grants))
+	st.label(out, "Readers", readersText(access.Team, access.Grants))
 	st.label(out, "Link", st.accent(t.URL))
 	if !*revoke {
-		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with a magic link sent to their email."))
-		if undo := undoText(t.URL, t.Grants, list); undo != "" {
+		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with their email address."))
+		if undo := undoText(t.URL, *team && !t.Team, t.Grants, list); undo != "" {
 			fmt.Fprintln(out, undo)
 		}
 	}
@@ -245,7 +289,7 @@ func cmdUnshare(args []string, out io.Writer) error {
 		return nil
 	}
 	st.label(out, "Trace", fmt.Sprintf("%s  %s", st.bold(t.Title), st.dim(fmt.Sprintf("(rev %d · %s)", t.Rev, t.URL))))
-	st.label(out, "Readers", readersText(t.Grants))
+	st.label(out, "Readers", readersText(t.Team, t.Grants))
 	fmt.Fprintln(out, st.yellow("Unsharing is permanent: the link stops working for everyone, including you,"))
 	fmt.Fprintln(out, st.yellow("and this session can't be shared again."))
 	if !*yes {

@@ -104,11 +104,24 @@
 {{define "home-body"}}
 <section class="page-head">
   <h1>Traces</h1>
-  <p class="lede">{{if .Team}}Sessions shared by you and the rest of the team, plus any shared with you directly.{{else}}Sessions people have shared with you.{{end}}</p>
-  {{- if .Owner}}
-  <p class="fine">Only showing traces from <strong>{{.Owner}}</strong>. <a href="/">Show all</a></p>
+  <p class="lede">{{if .Team}}Your sessions, sessions shared with the team, and any shared with you directly.{{else}}Sessions people have shared with you.{{end}}</p>
+  {{- if .Filter.Owner}}
+  <p class="fine">Only showing traces from <strong>{{.Filter.Owner}}</strong>. <a href="/">Show all</a></p>
   {{- end}}
 </section>
+<div class="tl-tools">
+  <form method="get" action="/" role="search">
+    {{- with .Filter.Owner}}<input type="hidden" name="owner" value="{{.}}">{{end}}
+    {{- with .Filter.Kind}}<input type="hidden" name="kind" value="{{.}}">{{end}}
+    <input name="q" type="search" maxlength="200" aria-label="Search" placeholder="Search" value="{{.Filter.Query}}">
+    <button class="btn" type="submit">Search</button>
+  </form>
+  <nav aria-label="Show">
+    <a href="{{homeURL .Filter ""}}"{{if eq .Filter.Kind ""}} aria-current="page"{{end}}>All</a>
+    <a href="{{homeURL .Filter "sessions"}}"{{if eq .Filter.Kind "sessions"}} aria-current="page"{{end}}>Sessions</a>
+    <a href="{{homeURL .Filter "notes"}}"{{if eq .Filter.Kind "notes"}} aria-current="page"{{end}}>Notes</a>
+  </nav>
+</div>
 {{- if .Traces}}
 <ul class="trace-list">
   {{- range .Traces}}
@@ -117,10 +130,12 @@
       <span class="tl-title">{{.Title}}</span>
       <time datetime="{{iso .UpdatedAt}}">{{date .UpdatedAt}}</time>
       <span class="tl-meta">
-        {{- if eq .OwnerEmail $.Session.Email}}<span class="chip chip-own">Yours</span>{{else}}<span class="chip">{{.OwnerEmail}}</span>{{end}}
+        {{- if eq .OwnerEmail $.Session.Email}}<span class="chip chip-own">Yours</span><span class="chip">{{if .Team}}Team{{else if .Readers}}Shared with {{.Readers}}{{else}}Only you{{end}}</span>{{else}}<span class="chip">{{.OwnerEmail}}</span>{{end}}
         {{- if eq .OwnerKind "bot"}}<span class="chip chip-bot">bot</span>{{end}}
         {{- if .Granted}}<span class="chip chip-granted">Shared with you</span>{{end}}
+        {{- if .NoteType}}<span class="chip">{{noteType .NoteType}}</span>{{else}}
         <span>{{.Agent}}</span><span>{{.Messages}} messages</span>{{if .Tools}}<span>{{.Tools}} tool calls</span>{{end}}<span>rev {{.CurrentRev}}</span>
+        {{- end}}
       </span>
     </a>
   </li>
@@ -128,9 +143,13 @@
 </ul>
 {{- else}}
 <section class="card empty-state">
-  <h2>Nothing here yet</h2>
-  {{- if .Owner}}
-  <p>There are no traces from <strong>{{.Owner}}</strong> that you can see.</p>
+  <h2>{{if or .Filter.Query .Filter.Kind}}Nothing found{{else}}Nothing here yet{{end}}</h2>
+  {{- if .Filter.Query}}
+  <p>Nothing you can read matches <strong>{{.Filter.Query}}</strong>. <a href="/">Show all</a></p>
+  {{- else if .Filter.Owner}}
+  <p>There are no traces from <strong>{{.Filter.Owner}}</strong> that you can see.</p>
+  {{- else if eq .Filter.Kind "notes"}}
+  <p>Notes are short write-ups of solved bugs, breakthroughs and lessons. The <a href="/docs#notes">docs</a> explain how to save them.</p>
   {{- else if .CanUpload}}
   <p>Share your first session from a terminal:</p>
   <pre class="snippet">openknow login {{.ServerURL}}

@@ -37,6 +37,16 @@ input::placeholder { color: var(--muted); opacity: 1; }
 .docs h2 { margin-top: 40px; }
 .docs td code { white-space: nowrap; }
 
+.tl-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 16px; }
+.tl-tools form { display: flex; gap: 8px; flex: 1 1 280px; max-width: 440px; margin: 0; }
+.tl-tools input[type=search] {
+  flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; font: inherit; color: var(--foreground);
+  background: var(--background); border: 1px solid var(--border-strong); border-radius: var(--radius);
+}
+.tl-tools nav { display: flex; gap: 16px; }
+.tl-tools nav a { color: var(--muted); text-decoration: none; }
+.tl-tools nav a:hover, .tl-tools nav a[aria-current] { color: var(--foreground); }
+.tl-tools nav a[aria-current] { text-decoration: underline; text-underline-offset: 4px; }
 .trace-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
 .trace-list li + li { border-top: 1px solid var(--border); }
 .trace-list a { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: baseline; padding: 14px 16px; text-decoration: none; transition: background-color .15s; }
@@ -71,6 +81,8 @@ input::placeholder { color: var(--muted); opacity: 1; }
   /* 16px keeps iOS from zooming in on focus. */
   input[type=email], input[name=name] { font-size: 16px; min-height: 44px; }
   .stack .btn-primary { min-height: 44px; }
+  .tl-tools input[type=search] { font-size: 16px; min-height: 44px; }
+  .tl-tools nav a { min-height: 44px; display: inline-flex; align-items: center; }
   .trace-list a { grid-template-columns: minmax(0, 1fr); }
   .docs-toc a { min-height: 44px; }
   .trace-list time { order: 1; }

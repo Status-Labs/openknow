@@ -8,6 +8,7 @@
   <a href="#start">Share your first session</a>
   <a href="#chat">Share from inside a chat</a>
   <a href="#access">Who can see what</a>
+  <a href="#notes">Save lessons and fixes</a>
   <a href="#update">Update a share</a>
   <a href="#readers">Add or remove readers</a>
   <a href="#unshare">Unshare</a>
@@ -24,7 +25,7 @@
     <li>Enter the email address it was shared with.</li>
     <li>Open the sign-in link we email you. It works once and expires in 15 minutes.</li>
   </ol>
-  <p>There's no password and nothing to install. Everything you can read is listed under <a href="/">Traces</a>. A trace is one shared session.</p>
+  <p>There's no password and nothing to install. Everything you can read is listed under <a href="/">Traces</a>, where you can also search it. A trace is one shared session or note.</p>
 
   <h2 id="start">Share your first session</h2>
   <p>OpenKnow reads <a href="https://code.claude.com">Claude Code</a> and <a href="https://opencode.ai">OpenCode</a> sessions. You need to be a member of this server to share. If you're a guest, ask an admin to make you a member.</p>
@@ -54,21 +55,40 @@ curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/ope
     <li><code>/openknow friend@example.com</code> in Claude Code</li>
     <li><code>@openknow friend@example.com</code> in OpenCode</li>
   </ul>
-  <p>The agent is told to preview the session, tell you what was redacted and who will be able to read it, and ask before it uploads anything. Leave out the email address to share with members only. You need to have connected the command to your account first (step 2 above).</p>
+  <p>The agent is told to preview the session, tell you what was redacted and who will be able to read it, and ask before it uploads anything. Without an email address, only you can read it. Ask to share it with your team to let every member read it. You need to have connected the command to your account first (step 2 above).</p>
   <p>The skill is one file in <code>~/.claude/skills/openknow</code>, which both apps read. After updating <code>openknow</code>, run the install again to update the skill. Delete the folder to remove it.</p>
 
   <h2 id="access">Who can see what</h2>
+  <p><strong>Everything you upload is private until you share it.</strong> There are no public links, so nobody can read anything without signing in.</p>
+  <table>
+    <thead><tr><th>You run</th><th>Who can read it</th></tr></thead>
+    <tbody>
+      <tr><td><code>openknow share</code></td><td>Only you</td></tr>
+      <tr><td><code>openknow share --to friend@example.com</code></td><td>You and that person</td></tr>
+      <tr><td><code>openknow share --team</code></td><td>Every member of this server</td></tr>
+    </tbody>
+  </table>
+  <p>The command tells you who will be able to read a session before it uploads. Open your own session here to see who can read it now, and to change that.</p>
   <table>
     <thead><tr><th>Role</th><th>Can read</th><th>Can share</th></tr></thead>
     <tbody>
       <tr><td>Guest</td><td>Only sessions shared with their email</td><td>No</td></tr>
-      <tr><td>Member</td><td>Every session shared by a member or admin, plus any shared with their email</td><td>Yes</td></tr>
+      <tr><td>Member</td><td>Their own, any shared with their email, and any shared with the team</td><td>Yes</td></tr>
       <tr><td>Admin</td><td>Same as a member</td><td>Yes, and can unshare anyone's session</td></tr>
     </tbody>
   </table>
-  <p><strong>Everything you share is visible to all members of this server</strong>, even without <code>--to</code>. Use <code>--to</code> to add people who aren't members. The people who run the server can also read what's stored on it.</p>
+  <p>Admins can't open other people's private sessions here. But the people who run the server can read everything stored on it, private or not, so don't upload anything they shouldn't see.</p>
+  <p>Sessions uploaded before private sharing was added were shared with every member, and still are. Open one to change that.</p>
   <p>Anyone else who opens a link has to sign in, and then sees a "not found" page.</p>
   <p>Members and admins also have a <strong>Dashboard</strong>. It adds up the sessions they can see: activity over time, sessions per person, and the agents, models and tools used.</p>
+
+  <h2 id="notes">Save lessons and fixes</h2>
+  <p>A note is a short write-up of a solved bug, a breakthrough or a lesson. Your agent can offer to write one when it's worth keeping:</p>
+  <pre>openknow lessons on</pre>
+  <p>It's off until you run that. In new chats, the agent is told to show you the full note and ask before uploading, every time. You choose whether to keep it to yourself, share it with the team, or not save it. <code>openknow lessons off</code> turns it off.</p>
+  <p>You can also save one yourself:</p>
+  <pre>openknow note fix.md --type bug --title "Checkout hangs when two carts lock"</pre>
+  <p>The type is <code>bug</code>, <code>breakthrough</code> or <code>lesson</code>. Add <code>--dry-run</code> to preview, and <code>--to</code> or <code>--team</code> to share it. To find notes, choose <strong>Notes</strong> under <a href="/">Traces</a>.</p>
 
   <h2 id="update">Update a share</h2>
   <p>Kept working in the same session? Run <code>openknow share</code> again. The link stays the same, your readers see the new messages, and older versions stay available from the <strong>rev</strong> menu on the trace. In <code>openknow list</code>, a <code>*</code> marks sessions that changed since you shared them.</p>
@@ -76,9 +96,11 @@ curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/ope
   <h2 id="readers">Add or remove readers</h2>
   <pre>openknow grant friend@example.com
 openknow grant LINK friend@example.com
-openknow grant LINK friend@example.com --revoke</pre>
-  <p>Without a link, this changes the newest session in the current directory. Removing a member's email doesn't hide the session from them, because members can read every member's sessions.</p>
-  <p><strong>Shared with the wrong address?</strong> Open the session here and click <strong>Remove</strong> next to the address, or run the undo command that <code>openknow</code> printed when you shared. They lose access right away, but can keep anything they already read.</p>
+openknow grant LINK friend@example.com --revoke
+openknow grant LINK --team
+openknow grant LINK --team --revoke</pre>
+  <p>Without a link, this changes the newest session in the current directory. <code>--team</code> means every member of this server. If a session is shared with the team, removing one member's email doesn't hide it from them.</p>
+  <p><strong>Shared by mistake?</strong> Open the session here and click <strong>Remove</strong> or <strong>Stop sharing with the team</strong>, or run the undo command that <code>openknow</code> printed when you shared. They lose access right away, but can keep anything they already read.</p>
 
   <h2 id="unshare">Unshare</h2>
   <pre>openknow unshare LINK</pre>
@@ -99,7 +121,8 @@ openknow grant LINK friend@example.com --revoke</pre>
   <pre>OPENKNOW_SERVER={{.ServerURL}}
 OPENKNOW_TOKEN=okt_…</pre>
   <p>Then share without the confirmation step:</p>
-  <pre>openknow share SESSION --yes</pre>
+  <pre>openknow share SESSION --yes --team</pre>
+  <p>Nobody can sign in as a bot, so a bot's session is shared with the team if you don't say who it's for.</p>
 
   <h2 id="commands">Commands</h2>
   <table>
@@ -108,8 +131,11 @@ OPENKNOW_TOKEN=okt_…</pre>
       <tr><td><code>openknow login SERVER</code></td><td>Connect to a server with an API token</td></tr>
       <tr><td><code>openknow list</code></td><td>Show recent sessions; <code>--all</code> shows every one</td></tr>
       <tr><td><code>openknow share --dry-run</code></td><td>Preview on your computer without uploading</td></tr>
-      <tr><td><code>openknow share --to EMAIL</code></td><td>Share or update a session; repeat <code>--to</code> for more people</td></tr>
-      <tr><td><code>openknow grant EMAIL</code></td><td>Add a reader; <code>--revoke</code> removes them</td></tr>
+      <tr><td><code>openknow share --to EMAIL</code></td><td>Share or update a session; repeat <code>--to</code> for more people, or leave it out to keep it private</td></tr>
+      <tr><td><code>openknow share --team</code></td><td>Let every member read it</td></tr>
+      <tr><td><code>openknow grant EMAIL</code></td><td>Add a reader, or every member with <code>--team</code>; <code>--revoke</code> removes them</td></tr>
+      <tr><td><code>openknow note FILE</code></td><td>Save a short write-up</td></tr>
+      <tr><td><code>openknow lessons on</code></td><td>Have your agent offer to save write-ups; <code>off</code> stops it</td></tr>
       <tr><td><code>openknow unshare</code></td><td>Permanently unshare a session</td></tr>
       <tr><td><code>openknow skill install</code></td><td>Share from inside a Claude Code or OpenCode chat</td></tr>
       <tr><td><code>openknow help</code></td><td>Show all commands</td></tr>

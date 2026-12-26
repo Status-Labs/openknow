@@ -84,11 +84,76 @@ func TestMatchTrace(t *testing.T) {
 }
 
 func TestUndoText(t *testing.T) {
-	got := undoText("https://ok.test/t/abc", []string{"old@x.com"}, []string{"old@x.com", "typo@x.com"})
-	if want := "Wrong address? Undo: openknow grant https://ok.test/t/abc typo@x.com --revoke"; got != want {
+	got := undoText("https://ok.test/t/abc", true, []string{"old@x.com"}, []string{"old@x.com", "typo@x.com"})
+	if want := "Shared by mistake? Undo: openknow grant https://ok.test/t/abc --team typo@x.com --revoke"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if got := undoText("u", []string{"old@x.com"}, []string{"old@x.com"}); got != "" {
+	if got := undoText("u", false, []string{"old@x.com"}, []string{"old@x.com"}); got != "" {
 		t.Errorf("nothing was added, got %q", got)
+	}
+}
+
+func TestLessonsOnOff(t *testing.T) {
+	dir := home(t)
+	file := filepath.Join(dir, ".claude", "skills", "openknow-lessons", "SKILL.md")
+	do := func(args ...string) error { return run(args, &bytes.Buffer{}, &bytes.Buffer{}) }
+	exists := func() bool { _, err := os.Stat(file); return err == nil }
+
+	if err := do("skill", "install"); err != nil || exists() {
+		t.Fatalf("installing the sharing skill turned lessons on: %v", err)
+	}
+	if err := do("lessons", "on"); err != nil || !exists() {
+		t.Fatalf("on: %v", err)
+	}
+	// A newer version updates it with the main skill.
+	if err := os.WriteFile(file, append([]byte("old "), lessonsMark...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := do("skill", "install"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(file); !bytes.Equal(got, lessonsMD) {
+		t.Error("skill install didn't update it")
+	}
+	if err := do("lessons", "off"); err != nil || exists() {
+		t.Fatalf("off: %v", err)
+	}
+	// Someone else's skill is left alone.
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if do("lessons", "off") == nil || do("lessons", "on") == nil || !exists() {
+		t.Error("touched a skill it didn't write")
+	}
+}
+
+func TestNoteDryRun(t *testing.T) {
+	dir := home(t)
+	repo := filepath.Join(dir, "work", "shop")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "n.md")
+	if err := os.WriteFile(file, []byte("Fixed it with ghp_"+strings.Repeat("a1B2", 9)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	var out bytes.Buffer
+	if err := run([]string{"note", file, "--type", "bug", "--title", "Checkout", "--dry-run"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Bug solved · shop", "only you", "[REDACTED:github_token]", "Nothing was uploaded"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("preview lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), dir) || strings.Contains(out.String(), "a1B2a1B2") {
+		t.Errorf("preview leaks:\n%s", out.String())
+	}
+	if err := run([]string{"note", file, "--type", "rant", "--title", "x", "--dry-run"}, &out, &out); err == nil {
+		t.Error("accepted an unknown type")
 	}
 }

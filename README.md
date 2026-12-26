@@ -3,15 +3,17 @@
 Share coding-agent sessions privately. `openknow` redacts a local Claude Code or OpenCode
 session and uploads it to a small Go server (`openknow-server`) that you host yourself. The server
 keeps it on local disk or in any S3-compatible bucket, and tracks it in Postgres. A
-friend signs in with a magic email link to read it. Nothing is public.
+friend signs in with a magic email link to read it. Uploads are private until you share
+them, and nothing is ever public.
 
 **Status:** early but working: private sharing, roles, bots, grants, unshare and
-revisions. It reads Claude Code and OpenCode sessions; search is planned.
+revisions, search and notes. It reads Claude Code and OpenCode sessions.
 
 **Using it:** every server has a guide at `/docs`, e.g. <https://openknow.dev/docs>. It covers
 installing the CLI, which is on the [releases page](https://github.com/Status-Labs/openknow/releases/latest).
 
-**Hosting it:** see [`docs/self-hosting.md`](docs/self-hosting.md).
+**Hosting it:** see [`docs/self-hosting.md`](docs/self-hosting.md). **Querying it** with DuckDB and
+DuckLake: see [`docs/analytics.md`](docs/analytics.md).
 
 ## Develop
 
@@ -50,9 +52,14 @@ a 404.
 
 | Role | Sees | Can share |
 |---|---|---|
-| `admin` | every trace owned by a member or admin, plus traces granted to them | yes; can also unshare anyone's trace |
-| `member` | the same as admin | yes |
+| `admin` | the same as member | yes; can also unshare anyone's trace |
+| `member` | their own traces, those granted to them, and those shared with `--team` | yes |
 | `guest` | only traces granted to them with `--to` or `grant` | no |
+
+A new trace is private to its owner. `--to EMAIL` adds people and `--team` adds every member and
+admin. Bots can't sign in, so theirs go to the team unless `--to` says otherwise. The rule is
+`visibleTo` in `internal/server/db.go`. Whoever can read the bucket or the database can read
+everything.
 
 People who sign in for the first time become guests. Make someone a member with
 `openknow-server user add EMAIL --role member`, and see everyone with
@@ -107,6 +114,9 @@ In a Claude Code or OpenCode chat, `openknow` uses that chat unless you name a s
 `openknow skill install` adds a skill so you can ask for it there: `/openknow` in Claude Code,
 `@openknow` in OpenCode. It lives in `cmd/openknow/skill/SKILL.md`.
 
+`openknow note FILE.md --type bug --title TITLE` saves a short write-up. `openknow lessons on` adds a
+second skill that has the agent offer to write one, and ask every time.
+
 Set `CLAUDE_CONFIG_DIR` if your Claude Code folder isn't `~/.claude`, and `OPENCODE_DB` to read
 a different OpenCode database. The default is
 `~/.local/share/opencode/opencode.db`, which is opened read-only.
@@ -123,7 +133,7 @@ openknow unshare                                # permanent: every revision 404s
 openknow-server purge TRACE_ID                  # admin: delete the content from storage too
 ```
 
-Shared with the wrong address? The owner can remove a reader on the trace page, and `share`
+Shared by mistake? The owner can change who reads a trace on its page, and `share`
 and `grant` print the command that undoes them.
 
 If a secret leaked, rotate it first, then unshare and purge.

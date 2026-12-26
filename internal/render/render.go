@@ -56,8 +56,15 @@ type Page struct {
 	// Revisions lists every revision, newest first, for the picker (server
 	// only). The shown revision is Trace.Rev.
 	Revisions []Revision
-	// Readers lists who the trace was shared with by email, each with a
-	// button to remove them. Set it only when the viewer owns the trace.
+	// Access is who can read the trace (server only).
+	Access *Access
+}
+
+// Access is who can read a trace. Readers is filled in only for the owner, who
+// also gets the controls to change it.
+type Access struct {
+	Owner   bool
+	Team    bool
 	Readers []string
 }
 
@@ -113,6 +120,7 @@ var (
 		"date":        func(t time.Time) string { return t.UTC().Format("Jan 2, 2006 · 15:04 UTC") },
 		"add":         func(a, b int) int { return a + b },
 		"ago":         ago,
+		"noteType":    func(k string) string { return trace.NoteTypes[k] },
 		"agentName": func(a string) string {
 			if n := trace.Agents[a]; n != "" {
 				return n

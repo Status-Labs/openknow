@@ -7,7 +7,9 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,7 +46,7 @@ type pageData struct {
 	CanUpload bool
 	Team      bool // member or admin: sees the whole team's traces
 	ServerURL string
-	Owner     string // home: only this person's traces
+	Filter    traceFilter // home
 	Dashboard *dashboardView
 }
 
@@ -54,10 +56,20 @@ type pages struct {
 
 func newPages() *pages {
 	funcs := template.FuncMap{
-		"iso":         func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"date":        func(t time.Time) string { return t.UTC().Format("Jan 2, 2006 15:04 UTC") },
-		"day":         func(t time.Time) string { return t.UTC().Format("Jan 2, 2006") },
-		"commas":      commas,
+		"iso":      func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"date":     func(t time.Time) string { return t.UTC().Format("Jan 2, 2006 15:04 UTC") },
+		"day":      func(t time.Time) string { return t.UTC().Format("Jan 2, 2006") },
+		"commas":   commas,
+		"noteType": func(k string) string { return trace.NoteTypes[k] },
+		"homeURL": func(f traceFilter, kind string) string {
+			q := url.Values{}
+			for k, v := range map[string]string{"q": f.Query, "owner": f.Owner, "kind": kind} {
+				if v != "" {
+					q.Set(k, v)
+				}
+			}
+			return "/?" + q.Encode()
+		},
 		"plural":      plural,
 		"themeJS":     render.ThemeJS,
 		"themePicker": render.ThemePicker,
@@ -107,15 +119,22 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request, sess *sessio
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	owner := normalizeEmail(r.URL.Query().Get("owner"))
-	traces, err := s.db.VisibleTraces(r.Context(), sess.Email, owner, 100)
+	q := r.URL.Query()
+	f := traceFilter{Owner: normalizeEmail(q.Get("owner")), Query: trace.CleanText(strings.TrimSpace(q.Get("q")))}
+	if k := q.Get("kind"); k == "sessions" || k == "notes" {
+		f.Kind = k
+	}
+	if len(f.Query) > 200 {
+		f.Query = strings.ToValidUTF8(f.Query[:200], "")
+	}
+	traces, err := s.db.VisibleTraces(r.Context(), sess.Email, f, 100)
 	if err != nil {
 		s.log.Error("list traces", "err", err)
 		s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "Please try again in a moment.")
 		return
 	}
 	s.render(w, r, http.StatusOK, "home", pageData{
-		Title: "Traces", Wide: true, Session: sess, Traces: traces, Owner: owner,
+		Title: "Traces", Wide: true, Session: sess, Traces: traces, Filter: f,
 		CanUpload: canUpload(sess.Role), Team: isTeam(sess.Role), ServerURL: s.cfg.BaseURL.String(),
 	})
 }
@@ -171,14 +190,17 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, sess *sessi
 	for _, v := range revs {
 		picker = append(picker, render.Revision{Rev: v.Rev, Messages: v.Messages, At: v.CreatedAt})
 	}
-	var readers []string
+	access := render.Access{Team: row.Team}
 	if row.OwnerEmail == sess.Email {
-		if readers, err = s.db.Readers(ctx, id); err != nil {
+		access.Owner = true
+		if access.Readers, err = s.db.Readers(ctx, id); err != nil {
 			s.log.Error("list readers", "err", err)
+			s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "Please try again in a moment.")
+			return
 		}
 	}
 	page, err := render.HTML(render.Page{Trace: t, Nonce: nonceFrom(r), Viewer: sess.Email, CSRF: sess.CSRF, Team: sess.Team(),
-		Revisions: picker, Readers: readers, Now: s.now()})
+		Revisions: picker, Access: &access, Now: s.now()})
 	if err != nil {
 		s.log.Error("render trace", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -188,20 +210,37 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, sess *sessi
 	w.Write(page) //nolint:errcheck
 }
 
-// handleReaderRemove takes one reader off the signed-in owner's trace.
-func (s *Server) handleReaderRemove(w http.ResponseWriter, r *http.Request, sess *session) {
+// handleAccess changes who can read the signed-in owner's trace: add or remove
+// one email address, or turn team access on or off.
+func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request, sess *session) {
 	id := r.PathValue("id")
 	if sess == nil {
 		http.Redirect(w, r, "/login?next="+template.URLQueryEscaper("/t/"+id), http.StatusSeeOther)
 		return
 	}
-	_, err := s.db.UpdateGrants(r.Context(), id, sess.Email, nil, []string{normalizeEmail(r.PostForm.Get("email"))})
+	var c accessChange
+	if v := r.PostForm.Get("add"); v != "" {
+		email, ok := validEmail(v)
+		if !ok {
+			s.errorPage(w, r, sess, http.StatusBadRequest, "That's not an email address", "Nobody was added. Go back and check the address.")
+			return
+		}
+		c.Add = []string{email}
+	}
+	if v := r.PostForm.Get("remove"); v != "" {
+		c.Remove = []string{normalizeEmail(v)}
+	}
+	if v := r.PostForm.Get("team"); v == "on" || v == "off" {
+		on := v == "on"
+		c.Team = &on
+	}
+	_, err := s.db.UpdateAccess(r.Context(), id, sess.Email, c)
 	switch {
 	case errors.Is(err, errNotFound), errors.Is(err, errRevoked):
 		s.notFound(w, r, sess)
 	case err != nil:
-		s.log.Error("remove reader", "err", err)
-		s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "They may still be able to read this session. Please try again in a moment.")
+		s.log.Error("change access", "err", err)
+		s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "Who can read this session may not have changed. Open it again to check.")
 	default:
 		http.Redirect(w, r, "/t/"+id, http.StatusSeeOther)
 	}

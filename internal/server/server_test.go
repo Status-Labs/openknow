@@ -466,7 +466,7 @@ func TestTeamVisibility(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	alice := e.member("alice@example.com")
-	res, err := alice.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_team", "team secret plan")})
+	res, err := alice.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_team", "team secret plan"), Team: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,6 +538,13 @@ func TestBots(t *testing.T) {
 	if err != nil || me.Kind != KindBot || me.Role != RoleMember {
 		t.Fatalf("me: %+v %v", me, err)
 	}
+	// A bot's trace goes to the team, unless it names someone.
+	if list, err := bot.TraceList(ctx, "", ""); err != nil || !list.BotDefaultTeam {
+		t.Errorf("the bot isn't told: %+v %v", list, err)
+	}
+	if res, err := bot.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_named", "x"), Grants: []string{"a@example.com"}}); err != nil || res.Team {
+		t.Errorf("bot trace for one person: %+v %v", res, err)
+	}
 	res, err := bot.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_bot", "nightly run")})
 	if err != nil {
 		t.Fatal(err)
@@ -590,7 +597,7 @@ func TestGrantsAndUnshare(t *testing.T) {
 	}
 
 	grants, err := owner.Grants(ctx, res.ID, &api.GrantsRequest{Add: []string{"B@example.com"}, Remove: []string{"a@example.com"}})
-	if err != nil || strings.Join(grants, ",") != "b@example.com" {
+	if err != nil || strings.Join(grants.Grants, ",") != "b@example.com" {
 		t.Fatalf("grants: %v %v", grants, err)
 	}
 	// Revoked reader loses access.
@@ -638,7 +645,7 @@ func TestRemoveReaderOnTracePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, remove := "/t/"+res.ID, "/t/"+res.ID+"/readers/remove"
+	page, remove := "/t/"+res.ID, "/t/"+res.ID+"/access"
 	open := func(email string) (*browser, string, string) {
 		b := e.browser()
 		b.signIn(email, "")
@@ -655,7 +662,7 @@ func TestRemoveReaderOnTracePage(t *testing.T) {
 	if strings.Contains(body, "friend@example.com") || strings.Contains(body, remove) {
 		t.Error("a reader sees who else can read")
 	}
-	if code, _, _ := typo.post(remove, url.Values{"email": {"friend@example.com"}, "csrf": {csrf}}, ""); code != 404 {
+	if code, _, _ := typo.post(remove, url.Values{"remove": {"friend@example.com"}, "csrf": {csrf}}, ""); code != 404 {
 		t.Errorf("reader removes a reader: %d", code)
 	}
 
@@ -663,10 +670,10 @@ func TestRemoveReaderOnTracePage(t *testing.T) {
 	if !strings.Contains(body, "typo@example.com") || !strings.Contains(body, "friend@example.com") {
 		t.Error("owner doesn't see the readers")
 	}
-	if code, _, _ := owner.post(remove, url.Values{"email": {"typo@example.com"}}, ""); code != http.StatusForbidden {
+	if code, _, _ := owner.post(remove, url.Values{"remove": {"typo@example.com"}}, ""); code != http.StatusForbidden {
 		t.Errorf("remove without csrf: %d", code)
 	}
-	code, _, h := owner.post(remove, url.Values{"email": {"typo@example.com"}, "csrf": {csrf}}, "")
+	code, _, h := owner.post(remove, url.Values{"remove": {"typo@example.com"}, "csrf": {csrf}}, "")
 	if code != http.StatusSeeOther || h.Get("Location") != page {
 		t.Fatalf("remove: %d %s", code, h.Get("Location"))
 	}
@@ -676,6 +683,180 @@ func TestRemoveReaderOnTracePage(t *testing.T) {
 	// Access ends at once, even for someone already signed in.
 	if code, _, _ := typo.get(page); code != 404 {
 		t.Errorf("removed reader: %d", code)
+	}
+}
+
+// Nobody but the owner and people they name can read a session, until the owner
+// shares it with the team.
+func TestPrivateByDefault(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	alice := e.member("alice@example.com")
+	e.member("bob@example.com")
+	if err := e.db.SetUserRole(ctx, "root@example.com", RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	res, err := alice.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_p", "private plan")})
+	if err != nil || res.Team || len(res.Grants) != 0 {
+		t.Fatalf("new share: %+v %v", res, err)
+	}
+	page := "/t/" + res.ID
+	owner, bob, root := e.browser(), e.browser(), e.browser()
+	owner.signIn("alice@example.com", "")
+	bob.signIn("bob@example.com", "")
+	root.signIn("root@example.com", "")
+	check := func(when string, visible bool) {
+		t.Helper()
+		want := 404
+		if visible {
+			want = 200
+		}
+		for who, b := range map[string]*browser{"member": bob, "admin": root} {
+			if code, _, _ := b.get(page); code != want {
+				t.Errorf("%s: %s opens it: %d", when, who, code)
+			}
+			if code, _, _ := b.get(page + "?rev=1"); code != want {
+				t.Errorf("%s: %s opens a revision: %d", when, who, code)
+			}
+			if _, body, _ := b.get("/"); strings.Contains(body, "Demo ses_p") != visible {
+				t.Errorf("%s: %s's list is wrong", when, who)
+			}
+			if _, body, _ := b.get("/dashboard?period=all"); strings.Contains(body, "alice@example.com") != visible {
+				t.Errorf("%s: %s's dashboard is wrong", when, who)
+			}
+		}
+	}
+	check("new", false)
+	_, body, _ := owner.get(page)
+	if !strings.Contains(body, "Only you") {
+		t.Error("the page doesn't tell the owner it's private")
+	}
+	csrf := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(body)[1]
+	set := func(b *browser, form url.Values) int {
+		t.Helper()
+		form.Set("csrf", csrf)
+		code, _, _ := b.post(page+"/access", form, "")
+		return code
+	}
+
+	if code := set(owner, url.Values{"team": {"on"}}); code != http.StatusSeeOther {
+		t.Fatalf("share with team: %d", code)
+	}
+	check("shared with the team", true)
+	// Uploading again without asking for the team doesn't take it away.
+	if res, err := alice.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_p", "private plan", "more")}); err != nil || !res.Team {
+		t.Errorf("re-share: %+v %v", res, err)
+	}
+	// Only the owner has the controls.
+	_, body, _ = bob.get(page)
+	if strings.Contains(body, page+"/access") || !strings.Contains(body, "The team") {
+		t.Error("a member's page has the wrong access section")
+	}
+	bobCSRF := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(body)[1]
+	if code, _, _ := bob.post(page+"/access", url.Values{"csrf": {bobCSRF}, "add": {"x@example.com"}}, ""); code != 404 {
+		t.Errorf("member changes access: %d", code)
+	}
+	if code := set(owner, url.Values{"team": {"off"}}); code != http.StatusSeeOther {
+		t.Fatalf("stop sharing: %d", code)
+	}
+	check("taken back", false)
+	if res, err := alice.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_p", "private plan", "more", "again")}); err != nil || res.Team {
+		t.Errorf("an update shared it with the team again: %+v %v", res, err)
+	}
+
+	if code := set(owner, url.Values{"add": {"not an email"}}); code != http.StatusBadRequest {
+		t.Errorf("bad address: %d", code)
+	}
+	if code := set(owner, url.Values{"add": {"Bob@Example.com"}}); code != http.StatusSeeOther {
+		t.Errorf("add person: %d", code)
+	}
+	if code, _, _ := bob.get(page); code != 200 {
+		t.Errorf("added person opens it: %d", code)
+	}
+	if code, _, _ := root.get(page); code != 404 {
+		t.Errorf("admin opens it: %d", code)
+	}
+	on := true
+	if got, err := alice.Grants(ctx, res.ID, &api.GrantsRequest{Team: &on}); err != nil || !got.Team || len(got.Grants) != 1 {
+		t.Errorf("team access over the API: %+v %v", got, err)
+	}
+}
+
+// Traces shared before private-by-default stay readable by the team.
+func TestMigrationKeepsOldTracesShared(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	if _, err := e.db.pool.Exec(ctx, `ALTER TABLE traces DROP COLUMN team;
+		DELETE FROM schema_migrations WHERE name = 'migrations/003_private_by_default.sql';
+		INSERT INTO users (email, role) VALUES ('old@example.com', 'member');
+		INSERT INTO traces (id, owner_email, agent, session_id, current_rev) VALUES ('old', 'old@example.com', 'opencode', 's1', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	e.member("m@example.com")
+	if _, err := e.db.ViewableTrace(ctx, "old", "m@example.com"); err != nil {
+		t.Errorf("old trace: %v", err)
+	}
+	if _, err := e.member("old@example.com").Upload(ctx, &api.UploadRequest{Trace: sampleTrace("s2", "hi")}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := e.db.VisibleTraces(ctx, "m@example.com", traceFilter{}, 10); err != nil || len(rows) != 1 {
+		t.Errorf("member sees %d traces, want only the old one (%v)", len(rows), err)
+	}
+}
+
+func TestNotesAndSearch(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	alice := e.member("alice@example.com")
+	e.member("bob@example.com")
+	note := func(id, kind, title, text string) *trace.Trace {
+		return &trace.Trace{SchemaVersion: trace.SchemaVersion, Agent: trace.NoteAgent, NoteType: kind, SessionID: id, Title: title,
+			Cwd: "shop", Messages: []trace.Message{{Role: trace.RoleAssistant, Text: text}}}
+	}
+	res, err := alice.Upload(ctx, &api.UploadRequest{Trace: note("note_1", "bug", "Checkout hangs", "**Cause:** a zebra lock."), Team: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.Upload(ctx, &api.UploadRequest{Trace: note("note_2", "lesson", "Private lesson", "zebra again")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_z", "no stripes here"), Team: true}); err != nil {
+		t.Fatal(err)
+	}
+	for name, bad := range map[string]*trace.Trace{
+		"unknown type": note("n", "rant", "t", "x"), "no title": note("n", "bug", " ", "x"), "no text": note("n", "bug", "t", ""),
+		"too long": note("n", "bug", "t", strings.Repeat("x", 2*trace.MaxNoteBytes+1)),
+	} {
+		if _, err := alice.Upload(ctx, &api.UploadRequest{Trace: bad}); !api.IsStatus(err, http.StatusBadRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	bob := e.browser()
+	bob.signIn("bob@example.com", "")
+	for path, want := range map[string][3]bool{ // note, private note, session
+		"/":                      {true, false, true},
+		"/?kind=notes":           {true, false, false},
+		"/?kind=sessions":        {false, false, true},
+		"/?q=zebra":              {true, false, false},
+		"/?q=zebra&owner=x@x.co": {false, false, false},
+		"/?q=%22%29%27%3A*%00":   {false, false, false},
+	} {
+		code, body, _ := bob.get(path)
+		got := [3]bool{strings.Contains(body, "Checkout hangs"), strings.Contains(body, "Private lesson"), strings.Contains(body, "Demo ses_z")}
+		if code != 200 || (got != want && !strings.Contains(path, "%22")) || got[1] {
+			t.Errorf("%s: %d, shows %v, want %v", path, code, got, want)
+		}
+	}
+	code, body, _ := bob.get("/t/" + res.ID)
+	if code != 200 || !strings.Contains(body, "Bug solved") || !strings.Contains(body, "<strong>Cause:</strong>") || strings.Contains(body, `class="thread"`) {
+		t.Errorf("note page: %d", code)
+	}
+	if rows, err := e.db.DashboardTraces(ctx, "bob@example.com", time.Time{}); err != nil || len(rows) != 1 {
+		t.Errorf("dashboard counts %d sessions, want 1 (%v)", len(rows), err)
 	}
 }
 
