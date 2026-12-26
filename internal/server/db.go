@@ -296,6 +296,7 @@ type saveResult struct {
 	Rev       int
 	Created   bool
 	Unchanged bool
+	Team      bool
 	Grants    []string
 }
 
@@ -305,16 +306,17 @@ type putFunc func(ctx context.Context, id string, rev int) (key string, size int
 
 // SaveSnapshot records an upload. It locks the trace row for the whole
 // operation, including the object write, so concurrent uploads of the same
-// session queue up and each gets a distinct revision. Grants are applied
-// whether or not the content changed.
+// session queue up and each gets a distinct revision. Grants and team access are
+// applied whether or not the content changed; newTeam is the access a new trace
+// starts with.
 func (d *DB) SaveSnapshot(ctx context.Context, owner, newID string, t *trace.Trace, hash, searchText string,
-	grants []string, put putFunc) (*saveResult, error) {
+	grants []string, team, newTeam bool, put putFunc) (*saveResult, error) {
 	stats := t.ComputeStats()
 	res := &saveResult{}
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO traces (id, owner_email, agent, session_id)
-			VALUES ($1, $2, $3, $4) ON CONFLICT (owner_email, agent, session_id) DO NOTHING`,
-			newID, owner, t.Agent, t.SessionID)
+		tag, err := tx.Exec(ctx, `INSERT INTO traces (id, owner_email, agent, session_id, team)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (owner_email, agent, session_id) DO NOTHING`,
+			newID, owner, t.Agent, t.SessionID, newTeam)
 		if err != nil {
 			return err
 		}
@@ -352,26 +354,18 @@ func (d *DB) SaveSnapshot(ctx context.Context, owner, newID string, t *trace.Tra
 				return err
 			}
 			if _, err := tx.Exec(ctx, `UPDATE traces SET current_rev = $2, title = $3, cwd = $4, model = $5,
-				message_count = $6, tool_count = $7, updated_at = now(), search = to_tsvector('simple', $8) WHERE id = $1`,
-				res.ID, res.Rev, t.Title, t.Cwd, t.Model, len(t.Messages), stats.ToolCalls, searchText); err != nil {
+				message_count = $6, tool_count = $7, note_type = $9, updated_at = now(), search = to_tsvector('simple', $8) WHERE id = $1`,
+				res.ID, res.Rev, t.Title, t.Cwd, t.Model, len(t.Messages), stats.ToolCalls, searchText, t.NoteType); err != nil {
 				return err
 			}
 		}
 
-		for _, g := range grants {
-			if g == owner {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO grants (trace_id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-				res.ID, g); err != nil {
-				return err
-			}
+		change := accessChange{Add: grants}
+		if team {
+			change.Team = &team
 		}
-		rows, err := tx.Query(ctx, `SELECT email FROM grants WHERE trace_id = $1 ORDER BY email`, res.ID)
-		if err != nil {
-			return err
-		}
-		res.Grants, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		access, err := applyAccess(ctx, tx, res.ID, owner, change)
+		res.Team, res.Grants = access.Team, access.Grants
 		return err
 	})
 	if err != nil {
@@ -391,26 +385,30 @@ type traceRow struct {
 	Messages   int
 	Tools      int
 	UpdatedAt  time.Time
-	Granted    bool // the viewer has an explicit grant
+	NoteType   string // empty for sessions
+	Team       bool   // every member can read it
+	Granted    bool   // the viewer has an explicit grant
+	Readers    int    // people it's shared with by email
 }
 
 const traceCols = `t.id, t.owner_email, o.kind, t.title, t.agent, t.session_id, t.current_rev,
-	t.message_count, t.tool_count, t.updated_at`
+	t.message_count, t.tool_count, t.updated_at, t.team, t.note_type`
 
 func scanTrace(r pgx.Row, extra ...any) (traceRow, error) {
 	var t traceRow
 	err := r.Scan(append([]any{&t.ID, &t.OwnerEmail, &t.OwnerKind, &t.Title, &t.Agent, &t.SessionID,
-		&t.CurrentRev, &t.Messages, &t.Tools, &t.UpdatedAt}, extra...)...)
+		&t.CurrentRev, &t.Messages, &t.Tools, &t.UpdatedAt, &t.Team, &t.NoteType}, extra...)...)
 	return t, err
 }
 
 // visibleTo is the access rule, with $1 = the viewer's email: owners, granted
-// readers, and (for traces owned by members or admins) every member and admin.
+// readers, and, if a member or admin shared the trace with the team, every
+// member and admin. Admins get no extra access.
 // The traces table must be aliased t and its owner's users row o.
 const visibleTo = `t.revoked_at IS NULL AND t.current_rev > 0 AND (
 	t.owner_email = $1
 	OR EXISTS (SELECT 1 FROM grants g WHERE g.trace_id = t.id AND g.email = $1)
-	OR (o.role IN ('member', 'admin')
+	OR (t.team AND o.role IN ('member', 'admin')
 	    AND EXISTS (SELECT 1 FROM users v WHERE v.email = $1 AND v.role IN ('member', 'admin'))))`
 
 // ViewableTrace returns the trace if email may see it. Anything else,
@@ -455,21 +453,31 @@ func (d *DB) Revisions(ctx context.Context, id string) ([]revisionRow, error) {
 	})
 }
 
-// VisibleTraces lists traces the user may see, newest first, optionally only
-// those of one owner.
-func (d *DB) VisibleTraces(ctx context.Context, email, owner string, limit int) ([]traceRow, error) {
+// traceFilter narrows a list of traces. Empty fields match everything.
+type traceFilter struct {
+	Owner string
+	Kind  string // "sessions" or "notes"
+	Query string // words to search for, web-search style
+}
+
+// VisibleTraces lists traces the user may see, newest first.
+func (d *DB) VisibleTraces(ctx context.Context, email string, f traceFilter, limit int) ([]traceRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT `+traceCols+`,
-		  EXISTS (SELECT 1 FROM grants g WHERE g.trace_id = t.id AND g.email = $1)
+		  EXISTS (SELECT 1 FROM grants g WHERE g.trace_id = t.id AND g.email = $1),
+		  (SELECT count(*) FROM grants g WHERE g.trace_id = t.id)
 		FROM traces t JOIN users o ON o.email = t.owner_email
-		WHERE ($3 = '' OR t.owner_email = $3) AND `+visibleTo+`
-		ORDER BY t.updated_at DESC LIMIT $2`, email, limit, owner)
+		WHERE ($3 = '' OR t.owner_email = $3)
+		  AND ($4 = '' OR (t.agent = 'note') = ($4 = 'notes'))
+		  AND ($5 = '' OR t.search @@ websearch_to_tsquery('simple', $5)) AND `+visibleTo+`
+		ORDER BY t.updated_at DESC LIMIT $2`, email, limit, f.Owner, f.Kind, f.Query)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (traceRow, error) {
 		var granted bool
-		t, err := scanTrace(r, &granted)
-		t.Granted = granted
+		var readers int
+		t, err := scanTrace(r, &granted, &readers)
+		t.Granted, t.Readers = granted, readers
 		return t, err
 	})
 }
@@ -526,34 +534,55 @@ func (d *DB) Readers(ctx context.Context, id string) ([]string, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// UpdateGrants adds and removes readers on the owner's trace and returns the
-// resulting list.
-func (d *DB) UpdateGrants(ctx context.Context, id, owner string, add, remove []string) ([]string, error) {
-	var out []string
+// traceAccess is who can read a trace besides its owner.
+type traceAccess struct {
+	Team   bool
+	Grants []string
+}
+
+type accessChange struct {
+	Add, Remove []string
+	Team        *bool // nil leaves it as it is
+}
+
+// UpdateAccess changes who can read the owner's trace and returns the result.
+func (d *DB) UpdateAccess(ctx context.Context, id, owner string, c accessChange) (traceAccess, error) {
+	var out traceAccess
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := ownedTrace(ctx, tx, id, owner, false); err != nil {
 			return err
 		}
-		for _, g := range add {
-			if g == owner {
-				continue
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO grants (trace_id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, g); err != nil {
-				return err
-			}
-		}
-		if len(remove) > 0 {
-			if _, err := tx.Exec(ctx, `DELETE FROM grants WHERE trace_id = $1 AND email = ANY($2)`, id, remove); err != nil {
-				return err
-			}
-		}
-		rows, err := tx.Query(ctx, `SELECT email FROM grants WHERE trace_id = $1 ORDER BY email`, id)
-		if err != nil {
-			return err
-		}
-		out, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		var err error
+		out, err = applyAccess(ctx, tx, id, owner, c)
 		return err
 	})
+	return out, err
+}
+
+// applyAccess makes the change inside tx. Callers check ownership.
+func applyAccess(ctx context.Context, tx pgx.Tx, id, owner string, c accessChange) (traceAccess, error) {
+	var out traceAccess
+	for _, g := range c.Add {
+		if g == owner {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO grants (trace_id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, g); err != nil {
+			return out, err
+		}
+	}
+	if len(c.Remove) > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM grants WHERE trace_id = $1 AND email = ANY($2)`, id, c.Remove); err != nil {
+			return out, err
+		}
+	}
+	if err := tx.QueryRow(ctx, `UPDATE traces SET team = coalesce($2, team) WHERE id = $1 RETURNING team`, id, c.Team).Scan(&out.Team); err != nil {
+		return out, err
+	}
+	rows, err := tx.Query(ctx, `SELECT email FROM grants WHERE trace_id = $1 ORDER BY email`, id)
+	if err != nil {
+		return out, err
+	}
+	out.Grants, err = pgx.CollectRows(rows, pgx.RowTo[string])
 	return out, err
 }
 
@@ -600,7 +629,7 @@ func (d *DB) Purge(ctx context.Context, id string, del func(keys []string) error
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE traces SET revoked_at = coalesce(revoked_at, now()), current_rev = 0,
-			title = '', cwd = '', model = '', message_count = 0, tool_count = 0, search = NULL WHERE id = $1`, id); err != nil {
+			title = '', cwd = '', model = '', note_type = '', message_count = 0, tool_count = 0, search = NULL WHERE id = $1`, id); err != nil {
 			return err
 		}
 		return del(keys)

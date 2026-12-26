@@ -33,11 +33,11 @@ func (s *Server) handleMyTraces(w http.ResponseWriter, r *http.Request, u *apiUs
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	out := api.TraceList{Traces: []api.TraceInfo{}}
+	out := api.TraceList{Traces: []api.TraceInfo{}, PrivateByDefault: true, BotDefaultTeam: u.Kind == KindBot}
 	for _, t := range rows {
 		out.Traces = append(out.Traces, api.TraceInfo{
 			ID: t.ID, URL: s.url("/t/" + t.ID), Agent: t.Agent, SessionID: t.SessionID, Title: t.Title,
-			Rev: t.CurrentRev, Messages: t.Messages, UpdatedAt: t.UpdatedAt, Unshared: t.Revoked, Grants: nonNil(t.Grants),
+			Rev: t.CurrentRev, Messages: t.Messages, UpdatedAt: t.UpdatedAt, Unshared: t.Revoked, Grants: nonNil(t.Grants), Team: t.Team,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -73,11 +73,11 @@ func (s *Server) handleGrants(w http.ResponseWriter, r *http.Request, u *apiUser
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	grants, err := s.db.UpdateGrants(r.Context(), r.PathValue("id"), u.Email, add, req.Remove)
+	access, err := s.db.UpdateAccess(r.Context(), r.PathValue("id"), u.Email, accessChange{Add: add, Remove: req.Remove, Team: req.Team})
 	if s.traceOpError(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, api.GrantsResponse{Grants: nonNil(grants)})
+	writeJSON(w, http.StatusOK, api.GrantsResponse{Grants: nonNil(access.Grants), Team: access.Team})
 }
 
 func (s *Server) handleUnshare(w http.ResponseWriter, r *http.Request, u *apiUser) {
@@ -150,15 +150,38 @@ func validateTrace(t *trace.Trace) error {
 		return fmt.Errorf("unsupported schema_version %d (this server speaks %d; update the CLI)", t.SchemaVersion, trace.SchemaVersion)
 	case t.Agent == "":
 		return errors.New("agent is required")
+	case t.IsNote():
+		if err := validateNote(t); err != nil {
+			return err
+		}
+	case t.NoteType != "":
+		return errors.New("note_type is only for notes")
 	case trace.Agents[t.Agent] == "":
 		return fmt.Errorf("unknown agent %q", t.Agent)
-	case t.SessionID == "" || len(t.SessionID) > 200:
+	}
+	if t.SessionID == "" || len(t.SessionID) > 200 {
 		return errors.New("session_id is required")
 	}
 	for i, m := range t.Messages {
 		if m.Role != trace.RoleUser && m.Role != trace.RoleAssistant {
 			return fmt.Errorf("message %d: invalid role %q", i+1, m.Role)
 		}
+	}
+	return nil
+}
+
+func validateNote(t *trace.Trace) error {
+	switch {
+	case trace.NoteTypes[t.NoteType] == "":
+		return fmt.Errorf("unknown note type %q", t.NoteType)
+	case strings.TrimSpace(t.Title) == "":
+		return errors.New("a note needs a title")
+	case len(t.Messages) != 1 || t.Messages[0].Role != trace.RoleAssistant || len(t.Messages[0].Tools) > 0:
+		return errors.New("a note is one assistant message without tool calls")
+	case strings.TrimSpace(t.Messages[0].Text) == "":
+		return errors.New("a note needs text")
+	case len(t.Messages[0].Text) > 2*trace.MaxNoteBytes: // redaction markers can make it longer
+		return errors.New("the note is too long")
 	}
 	return nil
 }
@@ -214,13 +237,14 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *apiUser
 		if err != nil {
 			return "", 0, err
 		}
-		// The random suffix keeps keys unique if a rev number is reused after a
-		// failed commit.
-		key := fmt.Sprintf("traces/%s/%d-%s.json", id, rev, randomToken(6))
+		key := objectKey(t, id, rev, u.Email, snap.UploadedAt)
 		return key, len(data), s.objects.Put(ctx, key, data)
 	}
 
-	res, err := s.db.SaveSnapshot(r.Context(), u.Email, randomToken(16), t, hash, searchText(t), grants, put)
+	// Bots can't sign in, so a private trace of theirs that's shared with nobody
+	// would be lost. Those start out shared with the team instead.
+	newTeam := req.Team || (u.Kind == KindBot && len(grants) == 0)
+	res, err := s.db.SaveSnapshot(r.Context(), u.Email, randomToken(16), t, hash, searchText(t), grants, req.Team, newTeam, put)
 	switch {
 	case errors.Is(err, errRevoked):
 		writeJSONError(w, http.StatusConflict, "this session was unshared; unsharing is permanent")
@@ -236,7 +260,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *apiUser
 	}
 	writeJSON(w, status, api.UploadResponse{
 		ID: res.ID, Rev: res.Rev, URL: s.url("/t/" + res.ID),
-		Created: res.Created, Unchanged: res.Unchanged, Grants: nonNil(res.Grants),
+		Created: res.Created, Unchanged: res.Unchanged, Grants: nonNil(res.Grants), Team: res.Team,
 	})
 }
 

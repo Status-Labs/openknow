@@ -20,21 +20,23 @@ People to share with, if any were given: $ARGUMENTS
    openknow share --dry-run --no-open
    ```
 
+   Add `--to` for each address they gave, so the preview shows the right readers. Add `--team` only if they asked to share it with their team or everyone on the server.
+
 2. Tell the user, briefly:
    - the session title, and how many secrets were redacted and of what kind
-   - who will be able to read it: every member of their OpenKnow server, plus any email addresses they named
+   - who will be able to read it, exactly as the `Readers` line says
    - the path of the preview file, in case they want to check it
    - anything sensitive you know is in this chat that redaction could miss, such as customer data or private plans. Never repeat a secret's value.
 
-3. Ask whether to share it, and wait for the answer. Do this every time, even if they already asked you to share: they haven't seen the preview yet.
+3. Ask whether to share it with exactly those readers, and wait for the answer. Do this every time, even if they already asked you to share: they haven't seen the preview yet.
 
-4. Only after they say yes, with one `--to` for each address:
+4. Only after they say yes, with the same `--to` and `--team` options as the preview:
 
    ```
    openknow share --yes --to friend@example.com
    ```
 
-   Leave out `--to` to share with the server's members only. Use only addresses the user gave you. Never guess one.
+   Without `--to` or `--team`, only the user can read it. Never add `--team` because it seems useful: every member of the server could then read the whole chat. Use only addresses the user gave you. Never guess one.
 
 5. Give them the link it prints. OpenKnow doesn't email it to anyone. Readers sign in with their email address.
 
@@ -47,9 +49,13 @@ Run these only when the user asks for exactly that:
 ```
 openknow grant friend@example.com
 openknow grant friend@example.com --revoke
+openknow grant --team
+openknow grant --team --revoke
 ```
 
-If the user says they gave a wrong address, remove it right away with `--revoke`, using the undo command that sharing printed. Then offer to share with the right one.
+`--team` is every member of the server.
+
+If the user says they gave a wrong address, or didn't mean to share with the team, undo it right away with the undo command that sharing printed. Then offer to share with the right person.
 
 Don't run `openknow unshare` yourself. It's permanent, and the session can never be shared again. If the user wants it, explain that and give them the command to run.
 

@@ -65,27 +65,50 @@
   <section class="intro">
     <h1>{{$t.Title}}</h1>
     <dl class="meta">
-      <div><dt>Agent</dt><dd>{{agentName $t.Agent}}</dd></div>
+      {{- if $t.IsNote}}<div><dt>Type</dt><dd>{{noteType $t.NoteType}}</dd></div>{{else}}<div><dt>Agent</dt><dd>{{agentName $t.Agent}}</dd></div>{{end}}
       {{- if and $t.OwnerEmail (not .Preview)}}<div><dt>Shared by</dt><dd>{{$t.OwnerEmail}}</dd></div>{{end}}
+      {{- with .Access}}{{if not .Owner}}<div><dt>Shared with</dt><dd>{{if .Team}}The team{{else}}Only certain people{{end}}</dd></div>{{end}}{{end}}
       {{- if not $t.UploadedAt.IsZero}}<div><dt>Updated</dt><dd><time datetime="{{iso $t.UploadedAt}}" title="{{date $t.UploadedAt}}" data-rel>{{ago $t.UploadedAt .Now}}</time></dd></div>{{end}}
       {{- if $t.Model}}<div><dt>Model</dt><dd>{{$t.Model}}</dd></div>{{end}}
       {{- if $t.Cwd}}<div><dt>Project</dt><dd title="{{$t.Cwd}}">{{base $t.Cwd}}</dd></div>{{end}}
       {{- if not $t.CreatedAt.IsZero}}<div><dt>Started</dt><dd><time datetime="{{iso $t.CreatedAt}}">{{date $t.CreatedAt}}</time></dd></div>{{end}}
+      {{- if not $t.IsNote}}
       <div><dt>Size</dt><dd>{{plural (len $t.Messages) "message"}} · {{plural $t.ToolCount "tool call"}}</dd></div>
+      {{- end}}
     </dl>
 
-    {{- if .Readers}}
-    <div class="readers">
-      <h2>Shared with</h2>
+    {{- with .Access}}{{if .Owner}}
+    <div class="access">
+      <h2>Who can read this</h2>
+      <p class="access-state{{if .Team}} is-team{{end}}"><strong>
+        {{- if .Team}}Every member of this server{{if .Readers}}, plus {{if eq (len .Readers) 1}}the person{{else}}the {{len .Readers}} people{{end}} below{{end}}
+        {{- else if .Readers}}You and {{if eq (len .Readers) 1}}the person{{else}}the {{len .Readers}} people{{end}} below
+        {{- else}}Only you{{end}}</strong></p>
+      {{- if .Readers}}
       <ul>
         {{- range .Readers}}
         <li><span>{{.}}</span>
-          <form method="post" action="/t/{{$t.ID}}/readers/remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="email" value="{{.}}"><button class="btn" type="submit" aria-label="Remove {{.}}">Remove</button></form></li>
+          <form method="post" action="/t/{{$t.ID}}/access"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="remove" value="{{.}}"><button class="btn" type="submit" aria-label="Remove {{.}}">Remove</button></form></li>
         {{- end}}
       </ul>
-      <p class="muted">Only you see this list. Members of this server can read the session even if you remove them here.</p>
+      {{- end}}
+      <form class="access-add" method="post" action="/t/{{$t.ID}}/access">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input name="add" type="email" required aria-label="Email address to share with" placeholder="friend@example.com" autocomplete="off">
+        <button class="btn" type="submit">Add person</button>
+      </form>
+      {{- if .Team}}
+      <form method="post" action="/t/{{$t.ID}}/access"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="team" value="off"><button class="btn" type="submit">Stop sharing with the team</button></form>
+      {{- else}}
+      <details>
+        <summary>Share with the whole team…</summary>
+        <p>Every member of this server will be able to read this and see it in their list.</p>
+        <form method="post" action="/t/{{$t.ID}}/access"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="team" value="on"><button class="btn" type="submit">Share with every member</button></form>
+      </details>
+      {{- end}}
+      <p class="muted">Only you can see and change this. The people who run this server can read everything stored on it.</p>
     </div>
-    {{- end}}
+    {{- end}}{{end}}
     {{- if lt $t.Rev .LatestRev}}
     <div class="notice">
       <p><strong>You're viewing rev {{$t.Rev}}, an older revision.</strong> <a href="/t/{{$t.ID}}">See the latest (rev {{.LatestRev}})</a></p>
@@ -117,6 +140,9 @@
     {{- end}}
   </section>
 
+  {{- if $t.IsNote}}
+  <article class="prose note">{{range $t.Messages}}{{markdown .Text}}{{end}}</article>
+  {{- else}}
   <ol class="thread">
     {{- range $i, $m := $t.Messages}}
     {{- $n := add $i 1}}
@@ -169,6 +195,7 @@
     </li>
     {{- end}}
   </ol>
+  {{- end}}
 
   {{- if not $t.Messages}}
   <p class="empty">This session has no messages yet.</p>

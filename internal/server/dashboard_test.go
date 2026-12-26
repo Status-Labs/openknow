@@ -38,7 +38,7 @@ func TestDashboard(t *testing.T) {
 	ctx := context.Background()
 	upload := func(c *api.Client, tr *trace.Trace, grants ...string) string {
 		t.Helper()
-		res, err := c.Upload(ctx, &api.UploadRequest{Trace: tr, Grants: grants})
+		res, err := c.Upload(ctx, &api.UploadRequest{Trace: tr, Grants: grants, Team: true})
 		if err != nil {
 			t.Fatal(err)
 		}

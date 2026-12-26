@@ -164,7 +164,7 @@ func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
 
 // upload confirms and sends the redacted trace. On a re-share it shows what
 // changed since the last revision and only the findings in new messages.
-func upload(t *trace.Trace, findings []redact.Finding, to []string, yes bool, in *os.File, out io.Writer) error {
+func upload(t *trace.Trace, findings []redact.Finding, to []string, team, yes bool, in *os.File, out io.Writer) error {
 	cfg, client, err := signedIn()
 	if err != nil {
 		printFindings(out, newStyle(os.Stdout), findings)
@@ -173,7 +173,7 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, yes bool, in
 	st := newStyle(os.Stdout)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	prev, err := existingShare(ctx, client, t.Agent, t.SessionID)
+	plan, err := planShare(ctx, client, t.Agent, t.SessionID, to, team)
 	if err != nil {
 		printFindings(out, st, findings)
 		if api.IsStatus(err, http.StatusUnauthorized) {
@@ -181,17 +181,25 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, yes bool, in
 		}
 		return err
 	}
+	prev := plan.prev
 	if prev != nil && prev.Unshared {
 		return errors.New("this session was unshared, and unsharing is permanent")
 	}
 
-	readers := mergeEmails(nil, to)
+	if !plan.private && !team {
+		return fmt.Errorf("%s runs an older version that shows every share to all its members; ask its admin to update it, or pass --team if that's what you want", cfg.Server)
+	}
+
+	readers := st.bold(readersText(plan.team, plan.grants))
 	var prompt string
 	if prev == nil {
 		printFindings(out, st, findings)
-		fmt.Fprintln(out, st.dim("Shares prompts, replies, tool output, file contents and paths as redacted above."))
-		fmt.Fprintln(out, st.dim("Members of this server and the operator can read it. Run with --dry-run to preview first."))
-		prompt = fmt.Sprintf("Share with %s on %s?", readersText(readers), cfg.Server)
+		if !t.IsNote() {
+			fmt.Fprintln(out, st.dim("Shares prompts, replies, tool output, file contents and paths as redacted above."))
+		}
+		fmt.Fprintln(out, st.dim("The people who run the server can read what's stored on it. Run with --dry-run to preview first."))
+		st.label(out, "Readers", readers)
+		prompt = fmt.Sprintf("Upload to %s?", cfg.Server)
 	} else {
 		var fresh []redact.Finding
 		for _, f := range findings {
@@ -203,15 +211,15 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, yes bool, in
 		if old := len(findings) - len(fresh); old > 0 {
 			fmt.Fprintln(out, st.dim(fmt.Sprintf("         (%s in earlier messages, already redacted when last shared)", plural(old, "more"))))
 		}
-		readers = mergeEmails(prev.Grants, to)
 		change := "no new messages"
 		if n := len(t.Messages) - prev.Messages; n > 0 {
 			change = "+" + plural(n, "message")
 		}
 		st.label(out, "Shared", fmt.Sprintf("rev %d, %s %s", prev.Rev, ago(prev.UpdatedAt, time.Now()), st.dim("· "+change)))
-		prompt = fmt.Sprintf("Update the share for %s?", readersText(readers))
+		st.label(out, "Readers", readers)
+		prompt = "Update the share?"
 		if len(t.Messages) > prev.Messages {
-			prompt = fmt.Sprintf("Update the share for %s (rev %d → %d)?", readersText(readers), prev.Rev, prev.Rev+1)
+			prompt = fmt.Sprintf("Update the share (rev %d → %d)?", prev.Rev, prev.Rev+1)
 		}
 	}
 	if !yes {
@@ -224,7 +232,7 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, yes bool, in
 		}
 	}
 
-	res, err := client.Upload(ctx, &api.UploadRequest{Trace: t, Grants: to})
+	res, err := client.Upload(ctx, &api.UploadRequest{Trace: t, Grants: to, Team: team})
 	if err != nil {
 		var se *api.StatusError
 		if errors.As(err, &se) {
@@ -246,17 +254,19 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, yes bool, in
 	default:
 		fmt.Fprintf(out, "%s Updated to rev %d %s\n", st.green("✓"), res.Rev, st.dim("(same link)"))
 	}
-	st.label(out, "Readers", readersText(res.Grants))
+	st.label(out, "Readers", readersText(res.Team || !plan.private, res.Grants))
 	st.label(out, "Link", st.accent(res.URL))
-	if len(to) > 0 {
-		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with a magic link sent to their email."))
+	if len(to) > 0 || team {
+		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with their email address."))
 		var before []string
 		if prev != nil {
 			before = prev.Grants
 		}
-		if undo := undoText(res.URL, before, to); undo != "" {
+		if undo := undoText(res.URL, team && plan.private && (prev == nil || !prev.Team), before, to); undo != "" {
 			fmt.Fprintln(out, undo)
 		}
+	} else if !res.Team && plan.private && len(res.Grants) == 0 {
+		fmt.Fprintln(out, st.dim("To let others read it: openknow grant "+res.URL+" EMAIL, or --team for every member."))
 	}
 	return nil
 }

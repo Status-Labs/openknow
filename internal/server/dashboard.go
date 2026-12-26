@@ -43,7 +43,7 @@ func (d *DB) DashboardTraces(ctx context.Context, email string, since time.Time)
 		FROM traces t
 		JOIN users o ON o.email = t.owner_email
 		JOIN revisions r ON r.trace_id = t.id AND r.rev = t.current_rev
-		WHERE t.updated_at >= $2 AND `+visibleTo, email, since)
+		WHERE t.agent <> 'note' AND t.updated_at >= $2 AND `+visibleTo, email, since)
 	if err != nil {
 		return nil, err
 	}

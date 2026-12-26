@@ -29,6 +29,7 @@ Usage:
   openknow-server user add EMAIL --bot           create a bot (member by default) and print an API token
   openknow-server user list                      list users with their trace counts
   openknow-server purge TRACE_ID [--yes]         delete a trace's content for good (e.g. a leaked secret)
+  openknow-server move-objects [--yes]           list files stored under old names; --yes moves them
   openknow-server healthcheck                    exit 0 if the local server is ready (for containers)
 
 Environment (a ./.env file is loaded if present; real env vars win):
@@ -75,6 +76,8 @@ func main() {
 		err = userCmd(ctx, args)
 	case "purge":
 		err = purgeCmd(ctx, args)
+	case "move-objects":
+		err = moveObjectsCmd(ctx, args)
 	case "healthcheck":
 		err = healthcheck(ctx)
 	case "help", "-h", "--help":
@@ -237,6 +240,38 @@ func userCmd(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("%s is now a bot (%s). Its API token, shown once:\n\n  %s\n\n", email, *role, token)
 		fmt.Println("Give it to the bot as OPENKNOW_TOKEN (with OPENKNOW_SERVER). Bots can't sign in on the web.")
+		return nil
+	})
+}
+
+func moveObjectsCmd(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("move-objects", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "move them, instead of only listing")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	objects, where, err := openObjects(ctx)
+	if err != nil {
+		return err
+	}
+	return withDB(ctx, func(db *server.DB) error {
+		moves, err := db.OldObjects(ctx)
+		if err != nil {
+			return err
+		}
+		for _, m := range moves {
+			fmt.Printf("%s\n  -> %s\n", m.From, m.To)
+			if *yes {
+				if err := server.MoveObject(ctx, db, objects, m); err != nil {
+					return err
+				}
+			}
+		}
+		if *yes {
+			fmt.Printf("Moved %d files in %s\n", len(moves), where)
+		} else {
+			fmt.Printf("%d files in %s would move. Run again with --yes to move them.\n", len(moves), where)
+		}
 		return nil
 	})
 }

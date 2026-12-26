@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -28,10 +29,15 @@ Usage:
   openknow login [SERVER]               sign the CLI in with an API token (default http://localhost:8484)
   openknow list                         recent sessions (• = current directory)
   openknow share [session] --dry-run    redact and preview locally; nothing is uploaded
-  openknow share [session] --to EMAIL   redact, confirm and share privately (repeat --to for more)
+  openknow share [session]              redact, confirm and upload; only you can read it
+  openknow share [session] --to EMAIL   ... you and this person (repeat --to for more)
+  openknow share [session] --team       ... every member of the server
   openknow grant [trace] EMAIL...       let more people read a shared trace (--revoke to remove)
+  openknow grant [trace] --team         let every member read it (--team --revoke to stop)
   openknow unshare [trace]              permanently unshare a trace
   openknow skill install                share from inside a Claude Code or OpenCode chat
+  openknow note FILE.md --type TYPE --title TITLE   save a short write-up (bug, breakthrough or lesson)
+  openknow lessons on|off               have your agent offer to save write-ups; it asks every time
   openknow version
 
 [session] is a session id or unique prefix. [trace] is a trace link, trace id or session id.
@@ -63,8 +69,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return cmdGrant(args[1:], stdout)
 	case "unshare":
 		return cmdUnshare(args[1:], stdout)
+	case "note":
+		return cmdNote(args[1:], stdout)
 	case "skill":
 		return cmdSkill(args[1:], stdout)
+	case "lessons":
+		return cmdLessons(args[1:], stdout)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "openknow", version)
 		return nil
@@ -181,6 +191,7 @@ func cmdShare(args []string, out io.Writer) error {
 	noOpen := fs.Bool("no-open", false, "don't open the preview in a browser")
 	outDir := fs.String("out", "", "directory for preview files (default: user cache dir)")
 	var to emails
+	team := fs.Bool("team", false, "let every member of the server read it")
 	fs.Var(&to, "to", "email to share with (repeatable or comma-separated)")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -204,12 +215,10 @@ func cmdShare(args []string, out io.Writer) error {
 	st.label(out, "Session", fmt.Sprintf("%s  %s", st.bold(red.Title),
 		st.dim(fmt.Sprintf("(%s · %s · %s · %s)", trace.Agents[red.Agent], red.SessionID, plural(len(red.Messages), "message"), plural(red.ToolCount(), "tool call")))))
 	if !*dryRun {
-		return upload(red, findings, to, *yes, os.Stdin, out)
+		return upload(red, findings, to, *team, *yes, os.Stdin, out)
 	}
 	printFindings(out, st, findings)
-	if len(to) > 0 {
-		st.label(out, "Readers", "you + "+strings.Join(to, ", "))
-	}
+	st.label(out, "Readers", previewReaders(red, to, *team))
 
 	dir := *outDir
 	if dir == "" {
@@ -233,6 +242,22 @@ func cmdShare(args []string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// previewReaders says who could read t once it's uploaded, counting anyone it's
+// already shared with.
+func previewReaders(t *trace.Trace, to []string, team bool) string {
+	_, client, err := signedIn()
+	if err != nil {
+		return readersText(team, mergeEmails(nil, to))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	plan, err := planShare(ctx, client, t.Agent, t.SessionID, to, team)
+	if err != nil {
+		return readersText(team, mergeEmails(nil, to)) + ", plus anyone it's already shared with (couldn't reach the server to check)"
+	}
+	return readersText(plan.team, plan.grants)
 }
 
 func printFindings(out io.Writer, st style, findings []redact.Finding) {

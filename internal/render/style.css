@@ -116,14 +116,25 @@ h1, h2, h3, h4 { font-weight: 600; }
 .meta div { min-width: 0; }
 .meta dt, .t-label { font: 500 11px/1.6 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .meta dd { margin: 2px 0 0; overflow-wrap: anywhere; }
-.readers { margin: 0 0 24px; }
-.readers h2 { font: 500 11px/1.6 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; }
-.readers ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); max-height: 300px; overflow-y: auto; }
-.readers li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 14px; }
-.readers li + li { border-top: 1px solid var(--border); }
-.readers li span { min-width: 0; overflow-wrap: anywhere; }
-.readers form { margin: 0; flex: none; }
-.readers p { font-size: 13px; margin: 6px 0 0; }
+.access { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; margin: 0 0 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: start; }
+.access h2 { font: 500 11px/1.6 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 -8px; }
+.access p, .access form { margin: 0; }
+.access-state { display: flex; align-items: center; gap: 8px; }
+.access-state::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.access-state.is-team::before { background: var(--brand); }
+.access ul { list-style: none; margin: 0; padding: 0; width: 100%; max-height: 300px; overflow-y: auto; }
+.access li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.access li span { min-width: 0; overflow-wrap: anywhere; }
+.access li form { flex: none; }
+.access-add { display: flex; gap: 8px; width: 100%; }
+.access-add input[name=add] {
+  flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; font: 13px var(--font-mono);
+  color: var(--foreground); background: var(--background); border: 1px solid var(--border-strong); border-radius: var(--radius);
+}
+.access-add ::placeholder { color: var(--muted); opacity: 1; }
+.access summary { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.access details p { margin: 8px 0; }
+.access .muted { font-size: 13px; }
 .notice {
   border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius);
   padding: 14px 16px; margin: 0 0 14px;
@@ -142,6 +153,8 @@ h1, h2, h3, h4 { font-weight: 600; }
 .findings ul { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow-y: auto; }
 .findings li { display: grid; grid-template-columns: 72px 150px minmax(0, 1fr); gap: 2px 10px; align-items: baseline; padding: 8px 16px; border-top: 1px solid var(--border); }
 .findings li code { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+.note { margin-top: 32px; }
 
 /* Thread */
 .thread { list-style: none; margin: 32px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
@@ -252,6 +265,8 @@ kbd { font-size: 11px; border: 1px solid var(--border-strong); border-radius: va
   .bar .brand, .btn, .btn-primary, .pill-btn, .more, .theme button, .menu-pop a, .menu-pop button,
   .tool > summary, .tool-group > summary, .findings summary { min-height: 44px; }
   .bar-nav a { min-height: 44px; }
+  .access-add input[name=add] { min-height: 44px; font-size: 16px; } /* 16px keeps iOS from zooming in on focus */
+  .access summary { padding: 10px 0; }
   body:not(.app) .bar-nav { display: none; } /* no room on a trace; the account menu has the links */
   .bar .btn, .bar .pill-btn { padding: 0 8px; letter-spacing: 0; }
   /* Menus span the bar: next to their button they could run off the screen. */

@@ -27,10 +27,28 @@ type Trace struct {
 	Title         string    `json:"title"`
 	Cwd           string    `json:"cwd"`
 	Model         string    `json:"model"`
+	NoteType      string    `json:"note_type,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 	Messages      []Message `json:"messages"`
 }
+
+// NoteAgent marks a trace as a note: a short write-up of something learned, held
+// as one assistant message. NoteType says which kind, and Cwd is the project name.
+const NoteAgent = "note"
+
+// MaxNoteBytes caps a note's text.
+const MaxNoteBytes = 20 << 10
+
+// NoteTypes are the kinds of notes and what readers see.
+var NoteTypes = map[string]string{
+	"bug":          "Bug solved",
+	"breakthrough": "Breakthrough",
+	"lesson":       "Lesson learned",
+}
+
+// IsNote reports whether t is a note rather than a session.
+func (t *Trace) IsNote() bool { return t.Agent == NoteAgent }
 
 // Role of a message.
 const (
@@ -65,6 +83,7 @@ type content struct {
 	Title         string    `json:"title"`
 	Cwd           string    `json:"cwd"`
 	Model         string    `json:"model"`
+	NoteType      string    `json:"note_type,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	Messages      []Message `json:"messages"`
 }
@@ -81,6 +100,7 @@ func (t *Trace) ContentHash() (string, error) {
 		Title:         t.Title,
 		Cwd:           t.Cwd,
 		Model:         t.Model,
+		NoteType:      t.NoteType,
 		CreatedAt:     t.CreatedAt.UTC(),
 		Messages:      t.Messages,
 	})
