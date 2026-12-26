@@ -208,13 +208,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *apiUser
 
 	// Second line of defense: the CLI already redacted. Any hit here means the
 	// client missed something, so refuse rather than store it.
-	if _, findings := redact.Trace(t); len(findings) > 0 {
+	red, findings := redact.Trace(t)
+	if findings = redact.Secrets(findings); len(findings) > 0 {
 		writeJSON(w, http.StatusUnprocessableEntity, api.Error{
 			Error:    fmt.Sprintf("upload rejected: %d unredacted secret(s) found; update the CLI and run `openknow share --dry-run`", len(findings)),
 			Findings: findings,
 		})
 		return
 	}
+	// Without IP addresses and public keys, which CLIs before v0.4 leave in.
+	t = red
 
 	grants, err := parseGrants(req.Grants)
 	if err != nil {

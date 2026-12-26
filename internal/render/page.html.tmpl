@@ -124,7 +124,7 @@
 
     {{- if .Findings}}
     <details class="findings"{{if .Preview}} open{{end}}>
-      <summary><span class="count">{{len .Findings}}</span> {{if eq (len .Findings) 1}}secret{{else}}secrets{{end}} redacted before sharing</summary>
+      <summary><span class="count">{{len .Findings}}</span> {{if eq (len .Findings) 1}}item{{else}}items{{end}} redacted before sharing</summary>
       <ul>
         {{- range .Findings}}
         <li>

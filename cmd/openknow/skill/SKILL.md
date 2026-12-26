@@ -23,10 +23,10 @@ People to share with, if any were given: $ARGUMENTS
    Add `--to` for each address they gave, so the preview shows the right readers. Add `--team` only if they asked to share it with their team or everyone on the server.
 
 2. Tell the user, briefly:
-   - the session title, and how many secrets were redacted and of what kind
+   - the session title, and how many secrets were redacted and of what kind, and any IP addresses and public keys
    - who will be able to read it, exactly as the `Readers` line says
    - the path of the preview file, in case they want to check it
-   - anything sensitive you know is in this chat that redaction could miss, such as customer data or private plans. Never repeat a secret's value.
+   - anything sensitive you know is in this chat that redaction could miss, such as customer data, private plans, domain names or usernames. Never repeat a secret's value.
 
 3. Ask whether to share it with exactly those readers, and wait for the answer. Do this every time, even if they already asked you to share: they haven't seen the preview yet.
 

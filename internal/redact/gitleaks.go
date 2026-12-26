@@ -2,6 +2,7 @@ package redact
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -96,7 +97,7 @@ func describe(ruleID, desc string) string {
 // Label returns a human label for a redaction marker name: one of our rules
 // or a gitleaks rule ID.
 func Label(name string) string {
-	for _, r := range Rules {
+	for _, r := range slices.Concat(Rules, details) {
 		if r.Name == name {
 			return r.Label
 		}

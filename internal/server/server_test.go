@@ -860,6 +860,27 @@ func TestNotesAndSearch(t *testing.T) {
 	}
 }
 
+// CLIs from before v0.4 leave IP addresses in. The server removes them.
+func TestServerRemovesDetails(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	res, err := e.member("o@example.com").Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_ip", "ssh root@93.184.216.34")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := e.db.RevisionKey(ctx, res.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := e.objects.Get(ctx, key); err != nil || strings.Contains(string(data), "93.184") || !strings.Contains(string(data), "[REDACTED:ip_address]") {
+		t.Errorf("stored: %s %v", data, err)
+	}
+	var found int
+	if err := e.db.pool.QueryRow(ctx, `SELECT count(*) FROM traces WHERE search @@ websearch_to_tsquery('simple', '93.184.216.34')`).Scan(&found); err != nil || found != 0 {
+		t.Errorf("search still has it: %d %v", found, err)
+	}
+}
+
 func TestPurge(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
