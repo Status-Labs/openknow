@@ -38,7 +38,7 @@ People to share with, if any were given: $ARGUMENTS
 
    Without `--to` or `--team`, only the user can read it. Never add `--team` because it seems useful: every member of the server could then read the whole chat. Use only addresses the user gave you. Never guess one.
 
-5. Give them the link it prints. OpenKnow doesn't email it to anyone. Readers sign in with their email address.
+5. Give them the link it prints, and tell them what it says happens next. The server emails an invitation to anyone they named. Those people can read the session only after they accept and the user approves them, on the session's page or with `--approve`.
 
 The upload is the chat so far. Sharing again later updates the same link.
 
@@ -48,6 +48,7 @@ Run these only when the user asks for exactly that:
 
 ```
 openknow grant friend@example.com
+openknow grant friend@example.com --approve
 openknow grant friend@example.com --revoke
 openknow grant --team
 openknow grant --team --revoke

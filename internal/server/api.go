@@ -33,11 +33,12 @@ func (s *Server) handleMyTraces(w http.ResponseWriter, r *http.Request, u *apiUs
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	out := api.TraceList{Traces: []api.TraceInfo{}, PrivateByDefault: true, BotDefaultTeam: u.Kind == KindBot}
+	out := api.TraceList{Traces: []api.TraceInfo{}, PrivateByDefault: true,
+		BotDefaultTeam: u.Kind == KindBot, ApproveReaders: u.Kind != KindBot}
 	for _, t := range rows {
 		out.Traces = append(out.Traces, api.TraceInfo{
 			ID: t.ID, URL: s.url("/t/" + t.ID), Agent: t.Agent, SessionID: t.SessionID, Title: t.Title,
-			Rev: t.CurrentRev, Messages: t.Messages, UpdatedAt: t.UpdatedAt, Unshared: t.Revoked, Grants: nonNil(t.Grants), Team: t.Team,
+			Rev: t.CurrentRev, Messages: t.Messages, UpdatedAt: t.UpdatedAt, Unshared: t.Revoked, Grants: nonNil(t.Grants), Invites: t.Invites, Team: t.Team,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -69,15 +70,19 @@ func (s *Server) handleGrants(w http.ResponseWriter, r *http.Request, u *apiUser
 	if err == nil {
 		req.Remove, err = parseGrants(req.Remove)
 	}
+	if err == nil {
+		req.Approve, err = parseGrants(req.Approve)
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	access, err := s.db.UpdateAccess(r.Context(), r.PathValue("id"), u.Email, accessChange{Add: add, Remove: req.Remove, Team: req.Team})
+	access, err := s.db.UpdateAccess(r.Context(), r.PathValue("id"), u.Email, accessChange{Add: add, Approve: req.Approve, Remove: req.Remove, Team: req.Team})
 	if s.traceOpError(w, err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, api.GrantsResponse{Grants: nonNil(access.Grants), Team: access.Team})
+	s.notifyAccess(r.Context(), r.PathValue("id"), u.Email, &access)
+	writeJSON(w, http.StatusOK, api.GrantsResponse{Grants: nonNil(access.Grants), Invites: access.Invites, Team: access.Team})
 }
 
 func (s *Server) handleUnshare(w http.ResponseWriter, r *http.Request, u *apiUser) {
@@ -99,6 +104,8 @@ func (s *Server) traceOpError(w http.ResponseWriter, err error) bool {
 		writeJSONError(w, http.StatusNotFound, "no such trace of yours")
 	case errors.Is(err, errRevoked):
 		writeJSONError(w, http.StatusConflict, "this trace was unshared; unsharing is permanent")
+	case errors.Is(err, errNotAccepted):
+		writeJSONError(w, http.StatusUnprocessableEntity, "they haven't accepted an invitation yet, so there's nothing to approve")
 	default:
 		s.log.Error("trace operation", "err", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
@@ -258,13 +265,14 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *apiUser
 		writeJSONError(w, http.StatusInternalServerError, "couldn't store the trace; please try again")
 		return
 	}
+	s.notifyAccess(r.Context(), res.ID, u.Email, &res.traceAccess)
 	status := http.StatusOK
 	if res.Created {
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, api.UploadResponse{
 		ID: res.ID, Rev: res.Rev, URL: s.url("/t/" + res.ID),
-		Created: res.Created, Unchanged: res.Unchanged, Grants: nonNil(res.Grants), Team: res.Team,
+		Created: res.Created, Unchanged: res.Unchanged, Grants: nonNil(res.Grants), Invites: res.Invites, Team: res.Team,
 	})
 }
 

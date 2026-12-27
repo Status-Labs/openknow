@@ -25,6 +25,7 @@ import (
 	highlighting "github.com/yuin/goldmark-highlighting/v2"
 	"github.com/yuin/goldmark/extension"
 
+	"github.com/Status-Labs/openknow/internal/api"
 	"github.com/Status-Labs/openknow/internal/redact"
 	"github.com/Status-Labs/openknow/internal/trace"
 )
@@ -60,12 +61,13 @@ type Page struct {
 	Access *Access
 }
 
-// Access is who can read a trace. Readers is filled in only for the owner, who
-// also gets the controls to change it.
+// Access is who can read a trace. Readers and Invites are filled in only for the
+// owner, who also gets the controls to change them.
 type Access struct {
 	Owner   bool
 	Team    bool
 	Readers []string
+	Invites []api.Invite // can't read it yet
 }
 
 // Revision is one entry of the revision picker.

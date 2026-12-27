@@ -56,7 +56,7 @@ a 404.
 | `member` | their own traces, those granted to them, and those shared with `--team` | yes |
 | `guest` | only traces granted to them with `--to` or `grant` | no |
 
-A new trace is private to its owner. `--to EMAIL` adds people and `--team` adds every member and
+A new trace is private to its owner. `--to EMAIL` invites people, who can read it once they accept and the owner approves (a bot's readers skip this), and `--team` adds every member and
 admin. Bots can't sign in, so theirs go to the team unless `--to` says otherwise. The rule is
 `visibleTo` in `internal/server/db.go`. Whoever can read the bucket or the database can read
 everything.
@@ -134,7 +134,8 @@ page has a revision picker for older ones.
 
 ```bash
 openknow list                                   # "rev 2" = shared, "rev 2 *" = changed since
-openknow grant friend@example.com               # add a reader to this directory's newest share
+openknow grant friend@example.com               # invite a reader to this directory's newest share
+openknow grant LINK friend@example.com --approve # let them read it, after they accept
 openknow grant LINK friend@example.com --revoke # remove one (LINK, trace id or session id)
 openknow unshare                                # permanent: every revision 404s for everyone
 openknow-server purge TRACE_ID                  # admin: delete the content from storage too

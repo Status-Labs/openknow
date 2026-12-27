@@ -42,6 +42,7 @@ func TestDashboard(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		e.letIn(res.ID, grants...)
 		return res.ID
 	}
 	exec := func(sql string, args ...any) {

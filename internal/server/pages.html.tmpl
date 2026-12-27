@@ -101,6 +101,24 @@
 </section>
 {{end}}
 
+{{define "invite-body"}}
+<section class="card center">
+  {{- if .Invite.Accepted}}
+  <h1>Waiting for approval</h1>
+  <p class="lede">You accepted. We'll email <strong>{{.Session.Email}}</strong> when <strong>{{.Invite.Owner}}</strong> approves you, and then you can read the session here.</p>
+  <a class="btn" href="/">Go to your traces</a>
+  {{- else}}
+  <h1>You're invited to read a session</h1>
+  <p class="lede"><strong>{{.Invite.Owner}}</strong> wants to share a coding session with you. Accept, and you can read it once they approve.</p>
+  <form method="post" action="/t/{{.Invite.TraceID}}/accept" class="stack">
+    <input type="hidden" name="csrf" value="{{.Session.CSRF}}">
+    <button class="btn-primary" type="submit">Accept</button>
+  </form>
+  <p class="fine">Accepting shows {{.Invite.Owner}} that {{.Session.Email}} is you. Don't know them? Just close this tab.</p>
+  {{- end}}
+</section>
+{{end}}
+
 {{define "home-body"}}
 <section class="page-head">
   <h1>Traces</h1>
@@ -109,6 +127,19 @@
   <p class="fine">Only showing traces from <strong>{{.Filter.Owner}}</strong>. <a href="/">Show all</a></p>
   {{- end}}
 </section>
+{{- if .Pending}}
+<section class="card pending" aria-label="Invitations">
+  <ul>
+    {{- range .Pending}}
+    <li>
+      {{- if .Mine}}<span><strong>{{.Email}}</strong> is waiting for your approval to read <strong>{{.Title}}</strong></span> <a class="btn" href="/t/{{.TraceID}}">Review</a>
+      {{- else if .Accepted}}<span>Waiting for <strong>{{.Owner}}</strong> to approve you</span>
+      {{- else}}<span><strong>{{.Owner}}</strong> invited you to read a session</span> <a class="btn" href="/t/{{.TraceID}}">Open</a>{{end}}
+    </li>
+    {{- end}}
+  </ul>
+</section>
+{{- end}}
 <div class="tl-tools">
   <form method="get" action="/" role="search">
     {{- with .Filter.Owner}}<input type="hidden" name="owner" value="{{.}}">{{end}}

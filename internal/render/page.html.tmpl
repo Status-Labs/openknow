@@ -92,10 +92,21 @@
         {{- end}}
       </ul>
       {{- end}}
+      {{- if .Invites}}
+      <ul class="invites" aria-label="Invited, can't read this yet">
+        {{- range .Invites}}
+        <li{{if .Accepted}} class="is-waiting"{{end}}><span>{{.Email}} <small>{{if .Accepted}}Accepted. Can read this once you approve.{{else if .Emailed}}Invited by email. Hasn't accepted yet.{{else}}Invited, but we couldn't email them. Send them this page's link.{{end}}</small></span>
+          <div>
+            {{- if .Accepted}}<form method="post" action="/t/{{$t.ID}}/access"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="approve" value="{{.Email}}"><button class="btn btn-approve" type="submit" aria-label="Approve {{.Email}}">Approve</button></form>{{end}}
+            <form method="post" action="/t/{{$t.ID}}/access"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="remove" value="{{.Email}}"><button class="btn" type="submit" aria-label="Remove {{.Email}}">Remove</button></form>
+          </div></li>
+        {{- end}}
+      </ul>
+      {{- end}}
       <form class="access-add" method="post" action="/t/{{$t.ID}}/access">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <input name="add" type="email" required aria-label="Email address to share with" placeholder="friend@example.com" autocomplete="off">
-        <button class="btn" type="submit">Add person</button>
+        <input name="add" type="email" required aria-label="Email address to invite" placeholder="friend@example.com" autocomplete="off">
+        <button class="btn" type="submit">Invite</button>
       </form>
       {{- if .Team}}
       <form method="post" action="/t/{{$t.ID}}/access"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="team" value="off"><button class="btn" type="submit">Stop sharing with the team</button></form>
@@ -106,6 +117,7 @@
         <form method="post" action="/t/{{$t.ID}}/access"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="team" value="on"><button class="btn" type="submit">Share with every member</button></form>
       </details>
       {{- end}}
+      <p class="muted">People you invite get an email. They can read this after they accept and you approve them.</p>
       <p class="muted">Only you can see and change this. The people who run this server can read everything stored on it.</p>
     </div>
     {{- end}}{{end}}

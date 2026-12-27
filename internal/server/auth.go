@@ -203,7 +203,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request, sess 
 				if next != "/" {
 					q.Set("next", next)
 				}
-				if err := s.mailer.SendLoginLink(ctx, email, s.url("/auth")+"?"+q.Encode()); err != nil {
+				if err := s.mailer.Send(ctx, email, loginSubject, loginText(s.url("/auth")+"?"+q.Encode())); err != nil {
 					s.log.Error("send login email", "err", err)
 					s.render(w, r, http.StatusBadGateway, "login", pageData{
 						Title: "Sign in", Next: next, Email: email,
