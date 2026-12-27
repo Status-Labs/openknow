@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Status-Labs/openknow/internal/api"
 	"github.com/Status-Labs/openknow/internal/trace"
 )
 
@@ -160,13 +161,14 @@ func (d *DB) UserRole(ctx context.Context, email string) (string, error) {
 	return role, err
 }
 
-// CanSignIn reports whether email is a person user or has any grant. Bots
+// CanSignIn reports whether email is a person user or has any grant or invite. Bots
 // never get sign-in links.
 func (d *DB) CanSignIn(ctx context.Context, email string) (bool, error) {
 	var ok bool
 	err := d.pool.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users WHERE email = $1 AND kind = 'bot')
 		AND (EXISTS (SELECT 1 FROM users WHERE email = $1)
-		  OR EXISTS (SELECT 1 FROM grants g JOIN traces t ON t.id = g.trace_id
+		  OR EXISTS (SELECT 1 FROM (SELECT trace_id, email FROM grants UNION ALL SELECT trace_id, email FROM invites) g
+		             JOIN traces t ON t.id = g.trace_id
 		             WHERE g.email = $1 AND t.revoked_at IS NULL))`, email).Scan(&ok)
 	return ok, err
 }
@@ -296,8 +298,7 @@ type saveResult struct {
 	Rev       int
 	Created   bool
 	Unchanged bool
-	Team      bool
-	Grants    []string
+	traceAccess
 }
 
 // putFunc writes the snapshot for (id, rev) to object storage and returns its
@@ -365,7 +366,7 @@ func (d *DB) SaveSnapshot(ctx context.Context, owner, newID string, t *trace.Tra
 			change.Team = &team
 		}
 		access, err := applyAccess(ctx, tx, res.ID, owner, change)
-		res.Team, res.Grants = access.Team, access.Grants
+		res.traceAccess = access
 		return err
 	})
 	if err != nil {
@@ -486,7 +487,9 @@ func (d *DB) VisibleTraces(ctx context.Context, email string, f traceFilter, lim
 // session. Unshared traces are included with Revoked set.
 func (d *DB) OwnTraces(ctx context.Context, owner, agent, sessionID string) ([]ownTrace, error) {
 	rows, err := d.pool.Query(ctx, `SELECT `+traceCols+`, t.revoked_at IS NOT NULL,
-		  coalesce((SELECT array_agg(g.email ORDER BY g.email) FROM grants g WHERE g.trace_id = t.id), '{}')
+		  coalesce((SELECT array_agg(g.email ORDER BY g.email) FROM grants g WHERE g.trace_id = t.id), '{}'),
+		  (SELECT coalesce(jsonb_agg(jsonb_build_object('email', i.email, 'accepted', i.accepted_at IS NOT NULL, 'emailed', i.emailed)
+		     ORDER BY i.email), '[]') FROM invites i WHERE i.trace_id = t.id)
 		FROM traces t JOIN users o ON o.email = t.owner_email
 		WHERE t.owner_email = $1 AND ($2 = '' OR t.agent = $2) AND ($3 = '' OR t.session_id = $3)
 		  AND (t.current_rev > 0 OR t.revoked_at IS NOT NULL)
@@ -497,7 +500,7 @@ func (d *DB) OwnTraces(ctx context.Context, owner, agent, sessionID string) ([]o
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ownTrace, error) {
 		var o ownTrace
 		var err error
-		o.traceRow, err = scanTrace(r, &o.Revoked, &o.Grants)
+		o.traceRow, err = scanTrace(r, &o.Revoked, &o.Grants, &o.Invites)
 		return o, err
 	})
 }
@@ -506,6 +509,7 @@ type ownTrace struct {
 	traceRow
 	Revoked bool
 	Grants  []string
+	Invites []api.Invite
 }
 
 // ownedTrace locks the caller's live trace row for update inside tx. Traces
@@ -534,15 +538,21 @@ func (d *DB) Readers(ctx context.Context, id string) ([]string, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
-// traceAccess is who can read a trace besides its owner.
+// traceAccess is who can read a trace besides its owner, and who may soon.
 type traceAccess struct {
-	Team   bool
-	Grants []string
+	Team    bool
+	Grants  []string
+	Invites []api.Invite // can't read it yet
+
+	// Who this change invited and approved, to email them.
+	newInvites, approved []string
 }
 
 type accessChange struct {
-	Add, Remove []string
-	Team        *bool // nil leaves it as it is
+	Add     []string // invite, unless they can read it already
+	Approve []string // let these read it; they must have accepted
+	Remove  []string // readers and invitees
+	Team    *bool    // nil leaves it as it is
 }
 
 // UpdateAccess changes who can read the owner's trace and returns the result.
@@ -562,16 +572,53 @@ func (d *DB) UpdateAccess(ctx context.Context, id, owner string, c accessChange)
 // applyAccess makes the change inside tx. Callers check ownership.
 func applyAccess(ctx context.Context, tx pgx.Tx, id, owner string, c accessChange) (traceAccess, error) {
 	var out traceAccess
+	var bot bool
+	if err := tx.QueryRow(ctx, `SELECT kind = 'bot' FROM users WHERE email = $1`, owner).Scan(&bot); err != nil {
+		return out, err
+	}
 	for _, g := range c.Add {
 		if g == owner {
 			continue
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO grants (trace_id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, g); err != nil {
+		if bot { // it can't sign in to approve anyone
+			if _, err := tx.Exec(ctx, `INSERT INTO grants (trace_id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, g); err != nil {
+				return out, err
+			}
+			continue
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO invites (trace_id, email)
+			SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM grants WHERE trace_id = $1 AND email = $2)
+			ON CONFLICT DO NOTHING`, id, g)
+		if err != nil {
 			return out, err
+		}
+		if tag.RowsAffected() == 1 {
+			out.newInvites = append(out.newInvites, g)
+		}
+	}
+	for _, g := range c.Approve {
+		tag, err := tx.Exec(ctx, `WITH ok AS (DELETE FROM invites WHERE trace_id = $1 AND email = $2 AND accepted_at IS NOT NULL RETURNING trace_id, email)
+			INSERT INTO grants (trace_id, email) SELECT trace_id, email FROM ok ON CONFLICT DO NOTHING`, id, g)
+		if err != nil {
+			return out, err
+		}
+		if tag.RowsAffected() == 1 {
+			out.approved = append(out.approved, g)
+			continue
+		}
+		var reads bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM grants WHERE trace_id = $1 AND email = $2)`, id, g).Scan(&reads); err != nil {
+			return out, err
+		}
+		if !reads {
+			return out, errNotAccepted
 		}
 	}
 	if len(c.Remove) > 0 {
 		if _, err := tx.Exec(ctx, `DELETE FROM grants WHERE trace_id = $1 AND email = ANY($2)`, id, c.Remove); err != nil {
+			return out, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM invites WHERE trace_id = $1 AND email = ANY($2)`, id, c.Remove); err != nil {
 			return out, err
 		}
 	}
@@ -582,7 +629,14 @@ func applyAccess(ctx context.Context, tx pgx.Tx, id, owner string, c accessChang
 	if err != nil {
 		return out, err
 	}
-	out.Grants, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	if out.Grants, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return out, err
+	}
+	rows, err = tx.Query(ctx, `SELECT `+inviteCols+` FROM invites WHERE trace_id = $1 ORDER BY email`, id)
+	if err != nil {
+		return out, err
+	}
+	out.Invites, err = pgx.CollectRows(rows, scanInvite)
 	return out, err
 }
 
@@ -626,6 +680,9 @@ func (d *DB) Purge(ctx context.Context, id string, del func(keys []string) error
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM grants WHERE trace_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM invites WHERE trace_id = $1`, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE traces SET revoked_at = coalesce(revoked_at, now()), current_rev = 0,

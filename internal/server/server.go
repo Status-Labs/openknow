@@ -41,21 +41,24 @@ type Server struct {
 	db      *DB
 	objects Objects
 	mailer  Mailer
-	log     *slog.Logger
-	cache   *traceCache
-	ipLimit *rateLimiter
-	pages   *pages
-	now     func() time.Time
+	// inviteLimit is per owner.
+	inviteLimit *rateLimiter
+	log         *slog.Logger
+	cache       *traceCache
+	ipLimit     *rateLimiter
+	pages       *pages
+	now         func() time.Time
 }
 
 // New returns a server.
 func New(cfg Config, db *DB, objects Objects, mailer Mailer, log *slog.Logger) *Server {
 	return &Server{
 		cfg: cfg, db: db, objects: objects, mailer: mailer, log: log,
-		cache:   newTraceCache(64),
-		ipLimit: newRateLimiter(10, time.Minute),
-		pages:   newPages(),
-		now:     time.Now,
+		inviteLimit: newRateLimiter(invitesPerHour, time.Hour),
+		cache:       newTraceCache(64),
+		ipLimit:     newRateLimiter(10, time.Minute),
+		pages:       newPages(),
+		now:         time.Now,
 	}
 }
 
@@ -89,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.withSession(s.handleLogout))
 	mux.HandleFunc("GET /t/{id}", s.withSession(s.handleTrace))
 	mux.HandleFunc("POST /t/{id}/access", s.withSession(s.handleAccess))
+	mux.HandleFunc("POST /t/{id}/accept", s.withSession(s.handleAccept))
 	mux.HandleFunc("GET /settings/tokens", s.withSession(s.handleTokens))
 	mux.HandleFunc("POST /settings/tokens", s.withSession(s.handleTokenCreate))
 	mux.HandleFunc("POST /settings/tokens/{id}/revoke", s.withSession(s.handleTokenRevoke))

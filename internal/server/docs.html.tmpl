@@ -44,7 +44,7 @@ curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/ope
   <p>This opens the newest session from that directory as readers would see it. Nothing is uploaded.</p>
   <h3>4. Share</h3>
   <pre>openknow share --to friend@example.com</pre>
-  <p>Check the summary, confirm, and send your friend the link it prints. OpenKnow doesn't email them for you.</p>
+  <p>Check the summary, confirm, and OpenKnow emails your friend an invitation. When they accept, you get an email, and they can read the session once you <a href="#readers">approve them</a>.</p>
   <p>To share a different session, find its ID with <code>openknow list</code> and add it: <code>openknow share 5108060d --to friend@example.com</code>. The first few characters are enough.</p>
 
   <h2 id="chat">Share from inside a chat</h2>
@@ -96,9 +96,17 @@ curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/ope
   <h2 id="readers">Add or remove readers</h2>
   <pre>openknow grant friend@example.com
 openknow grant LINK friend@example.com
+openknow grant LINK friend@example.com --approve
 openknow grant LINK friend@example.com --revoke
 openknow grant LINK --team
 openknow grant LINK --team --revoke</pre>
+  <p>Adding someone takes three steps, so a mistyped address can't open your session:</p>
+  <ol>
+    <li><strong>You invite them</strong>, here or with <strong>Invite</strong> on the session's page. We email them a link. The email names you, but not the session.</li>
+    <li><strong>They accept</strong> after signing in with that address. We email you.</li>
+    <li><strong>You approve them</strong> on the session's page or with <code>--approve</code>. Now they can read it, and we email them.</li>
+  </ol>
+  <p>Sharing with the team doesn't need approval. People who could already read a session before this was added still can. A bot's readers don't need approval either, because a bot can't sign in to give it.</p>
   <p>Without a link, this changes the newest session in the current directory. <code>--team</code> means every member of this server. If a session is shared with the team, removing one member's email doesn't hide it from them.</p>
   <p><strong>Shared by mistake?</strong> Open the session here and click <strong>Remove</strong> or <strong>Stop sharing with the team</strong>, or run the undo command that <code>openknow</code> printed when you shared. They lose access right away, but can keep anything they already read.</p>
 
@@ -136,7 +144,7 @@ OPENKNOW_TOKEN=okt_…</pre>
       <tr><td><code>openknow share --dry-run</code></td><td>Preview on your computer without uploading</td></tr>
       <tr><td><code>openknow share --to EMAIL</code></td><td>Share or update a session; repeat <code>--to</code> for more people, or leave it out to keep it private</td></tr>
       <tr><td><code>openknow share --team</code></td><td>Let every member read it</td></tr>
-      <tr><td><code>openknow grant EMAIL</code></td><td>Add a reader, or every member with <code>--team</code>; <code>--revoke</code> removes them</td></tr>
+      <tr><td><code>openknow grant EMAIL</code></td><td>Invite a reader, or add every member with <code>--team</code>; <code>--approve</code> lets in someone who accepted, and <code>--revoke</code> removes them</td></tr>
       <tr><td><code>openknow note FILE</code></td><td>Save a short write-up</td></tr>
       <tr><td><code>openknow lessons on</code></td><td>Have your agent offer to save write-ups; <code>off</code> stops it</td></tr>
       <tr><td><code>openknow unshare</code></td><td>Permanently unshare a session</td></tr>

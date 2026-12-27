@@ -126,6 +126,11 @@ h1, h2, h3, h4 { font-weight: 600; }
 .access li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
 .access li span { min-width: 0; overflow-wrap: anywhere; }
 .access li form { flex: none; }
+.access li div { flex: none; display: flex; gap: 8px; }
+.access li small { display: block; font-size: 13px; color: var(--muted); overflow-wrap: normal; }
+.access li.is-waiting small { color: var(--foreground); }
+.btn-approve { background: var(--foreground); color: var(--background); border-color: var(--foreground); }
+.btn-approve:hover { background: var(--foreground); color: var(--background); opacity: .85; }
 .access-add { display: flex; gap: 8px; width: 100%; }
 .access-add input[name=add] {
   flex: 1; min-width: 0; min-height: 32px; padding: 0 10px; font: 13px var(--font-mono);

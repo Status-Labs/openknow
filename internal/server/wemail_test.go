@@ -45,7 +45,7 @@ func TestWeMailSends(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusCreated)
 	})
-	if err := m.SendLoginLink(context.Background(), "a@example.com", testLink); err != nil {
+	if err := m.Send(context.Background(), "a@example.com", loginSubject, loginText(testLink)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -72,7 +72,7 @@ func TestWeMailFailures(t *testing.T) {
 		}, "422"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := testWeMail(t, tc.h).SendLoginLink(context.Background(), "a@example.com", testLink)
+			err := testWeMail(t, tc.h).Send(context.Background(), "a@example.com", loginSubject, loginText(testLink))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}

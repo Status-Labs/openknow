@@ -39,7 +39,16 @@ type UploadResponse struct {
 	Created   bool     `json:"created"`   // first share of this session
 	Unchanged bool     `json:"unchanged"` // content matched the current revision
 	Grants    []string `json:"grants"`
+	Invites   []Invite `json:"invites,omitempty"`
 	Team      bool     `json:"team"`
+}
+
+// Invite is someone the owner added who can't read the trace yet: they have to
+// accept, and then the owner has to approve.
+type Invite struct {
+	Email    string `json:"email"`
+	Accepted bool   `json:"accepted"` // waiting for the owner's approval
+	Emailed  bool   `json:"emailed"`  // the server emailed them the link
 }
 
 // Me is returned by GET /api/me.
@@ -61,6 +70,7 @@ type TraceInfo struct {
 	UpdatedAt time.Time `json:"updated_at"`
 	Unshared  bool      `json:"unshared"`
 	Grants    []string  `json:"grants"`
+	Invites   []Invite  `json:"invites,omitempty"`
 	Team      bool      `json:"team"`
 }
 
@@ -73,19 +83,25 @@ type TraceList struct {
 	// BotDefaultTeam means the caller is a bot, so a new trace of theirs goes to
 	// the team unless they name someone: nobody could read it otherwise.
 	BotDefaultTeam bool `json:"bot_default_team,omitempty"`
+	// ApproveReaders means that people the caller adds have to accept, and then be
+	// approved, before they can read. On older servers they can read right away.
+	ApproveReaders bool `json:"approve_readers,omitempty"`
 }
 
 // GrantsRequest is the body of POST /api/traces/{id}/grants.
 type GrantsRequest struct {
 	Add    []string `json:"add,omitempty"`
 	Remove []string `json:"remove,omitempty"`
-	Team   *bool    `json:"team,omitempty"` // nil leaves team access as it is
+	// Approve lets people who accepted read the trace.
+	Approve []string `json:"approve,omitempty"`
+	Team    *bool    `json:"team,omitempty"` // nil leaves team access as it is
 }
 
 // GrantsResponse says who can read a trace after a change.
 type GrantsResponse struct {
-	Grants []string `json:"grants"`
-	Team   bool     `json:"team"`
+	Grants  []string `json:"grants"`
+	Invites []Invite `json:"invites,omitempty"`
+	Team    bool     `json:"team"`
 }
 
 // Error is the JSON error body for non-2xx responses.

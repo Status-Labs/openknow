@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"github.com/Status-Labs/openknow/internal/redact"
 	"io"
 	"log/slog"
@@ -29,14 +30,33 @@ import (
 
 type captureMailer struct {
 	mu    sync.Mutex
-	links map[string]string
+	links map[string]string // sign-in links
+	other map[string]string // the last other email, subject first
+	fail  bool
 }
 
-func (m *captureMailer) SendLoginLink(_ context.Context, to, link string) error {
+var linkRe = regexp.MustCompile(`https?://\S+`)
+
+func (m *captureMailer) Send(_ context.Context, to, subject, text string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.links[to] = link
+	switch {
+	case m.fail:
+		return errors.New("mail is down")
+	case subject == loginSubject:
+		m.links[to] = linkRe.FindString(text)
+	default:
+		m.other[to] = subject + "\n" + text
+	}
 	return nil
+}
+
+func (m *captureMailer) takeOther(to string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.other[to]
+	delete(m.other, to)
+	return t
 }
 
 func (m *captureMailer) take(to string) string {
@@ -75,7 +95,7 @@ func setup(t *testing.T) *env {
 	ts := httptest.NewUnstartedServer(nil)
 	ts.Start()
 	base, _ := url.Parse(ts.URL)
-	e := &env{t: t, ts: ts, db: db, objects: NewMemObjects(), mail: &captureMailer{links: map[string]string{}}}
+	e := &env{t: t, ts: ts, db: db, objects: NewMemObjects(), mail: &captureMailer{links: map[string]string{}, other: map[string]string{}}}
 	s := New(Config{BaseURL: base}, db, e.objects, e.mail, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts.Config.Handler = s.Handler()
 	t.Cleanup(func() { ts.Close(); db.Close() })
@@ -99,6 +119,21 @@ func (e *env) tokenClient(email string) *api.Client {
 		e.t.Fatal(err)
 	}
 	return api.NewClient(e.ts.URL, token)
+}
+
+// letIn makes emails readers of a trace they were invited to, without the steps in between.
+func (e *env) letIn(id string, emails ...string) {
+	e.t.Helper()
+	ctx := context.Background()
+	for _, email := range emails {
+		owner, err := e.db.AcceptInvite(ctx, id, email)
+		if err != nil {
+			e.t.Fatal(email, err)
+		}
+		if _, err := e.db.UpdateAccess(ctx, id, owner, accessChange{Approve: []string{email}}); err != nil {
+			e.t.Fatal(email, err)
+		}
+	}
 }
 
 // browser is a cookie-carrying client that doesn't follow redirects and sends
@@ -192,19 +227,20 @@ func TestShareAndViewFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Created || res.Rev != 1 || res.Unchanged || len(res.Grants) != 1 || res.Grants[0] != "friend@example.com" {
+	if !res.Created || res.Rev != 1 || res.Unchanged || len(res.Grants) != 0 || len(res.Invites) != 1 || res.Invites[0].Email != "friend@example.com" {
 		t.Fatalf("first upload: %+v", res)
 	}
 	if !strings.HasSuffix(res.URL, "/t/"+res.ID) || e.objects.Len() != 1 {
 		t.Fatalf("url %q, objects %d", res.URL, e.objects.Len())
 	}
 
-	// Same content: no new revision, but new grants still apply.
+	// Same content: no new revision, but new people are still invited.
+	e.letIn(res.ID, "friend@example.com")
 	again, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_1", "hello", "how do I deploy?"), Grants: []string{"second@example.com"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.Created || !again.Unchanged || again.Rev != 1 || again.ID != res.ID || len(again.Grants) != 2 || e.objects.Len() != 1 {
+	if again.Created || !again.Unchanged || again.Rev != 1 || again.ID != res.ID || len(again.Grants) != 1 || len(again.Invites) != 1 || e.objects.Len() != 1 {
 		t.Fatalf("unchanged upload: %+v (objects %d)", again, e.objects.Len())
 	}
 
@@ -502,6 +538,7 @@ func TestTeamVisibility(t *testing.T) {
 	if _, err := alice.Grants(ctx, res.ID, &api.GrantsRequest{Add: []string{"guest@example.com"}}); err != nil {
 		t.Fatal(err)
 	}
+	e.letIn(res.ID, "guest@example.com")
 	if code, body, _ := g.get("/"); code != 200 || !strings.Contains(body, "Shared with you") {
 		t.Errorf("guest home after grant: %d", code)
 	}
@@ -544,7 +581,7 @@ func TestBots(t *testing.T) {
 	if list, err := bot.TraceList(ctx, "", ""); err != nil || !list.BotDefaultTeam {
 		t.Errorf("the bot isn't told: %+v %v", list, err)
 	}
-	if res, err := bot.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_named", "x"), Grants: []string{"a@example.com"}}); err != nil || res.Team {
+	if res, err := bot.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_named", "x"), Grants: []string{"a@example.com"}}); err != nil || res.Team || len(res.Grants) != 1 {
 		t.Errorf("bot trace for one person: %+v %v", res, err)
 	}
 	res, err := bot.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_bot", "nightly run")})
@@ -588,6 +625,7 @@ func TestGrantsAndUnshare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.letIn(res.ID, "a@example.com")
 
 	// Lookup by session.
 	list, err := owner.MyTraces(ctx, "opencode", "ses_g")
@@ -599,7 +637,7 @@ func TestGrantsAndUnshare(t *testing.T) {
 	}
 
 	grants, err := owner.Grants(ctx, res.ID, &api.GrantsRequest{Add: []string{"B@example.com"}, Remove: []string{"a@example.com"}})
-	if err != nil || strings.Join(grants.Grants, ",") != "b@example.com" {
+	if err != nil || len(grants.Grants) != 0 || len(grants.Invites) != 1 || grants.Invites[0].Email != "b@example.com" {
 		t.Fatalf("grants: %v %v", grants, err)
 	}
 	// Revoked reader loses access.
@@ -647,6 +685,7 @@ func TestRemoveReaderOnTracePage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.letIn(res.ID, "typo@example.com", "friend@example.com")
 	page, remove := "/t/"+res.ID, "/t/"+res.ID+"/access"
 	open := func(email string) (*browser, string, string) {
 		b := e.browser()
@@ -685,6 +724,157 @@ func TestRemoveReaderOnTracePage(t *testing.T) {
 	// Access ends at once, even for someone already signed in.
 	if code, _, _ := typo.get(page); code != 404 {
 		t.Errorf("removed reader: %d", code)
+	}
+}
+
+// Adding a person takes three steps: invite, accept, approve.
+func TestInviteAcceptApprove(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	owner := e.member("owner@example.com")
+	res, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_i", "secret plan")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := "/t/" + res.ID
+	csrfRe := regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+	ob := e.browser()
+	ob.signIn("owner@example.com", "")
+	_, body, _ := ob.get(page)
+	csrf := csrfRe.FindStringSubmatch(body)[1]
+	set := func(k, v string) int {
+		t.Helper()
+		code, _, _ := ob.post(page+"/access", url.Values{"csrf": {csrf}, k: {v}}, "")
+		return code
+	}
+
+	// Invite.
+	if code := set("add", "Friend@example.com"); code != http.StatusSeeOther {
+		t.Fatalf("invite: %d", code)
+	}
+	mail := e.mail.takeOther("friend@example.com")
+	if !strings.Contains(mail, "owner@example.com") || !strings.Contains(mail, page) || strings.Contains(mail, "Demo") {
+		t.Errorf("invitation email: %q", mail)
+	}
+	if _, body, _ := ob.get(page); !strings.Contains(body, "Only you") || !strings.Contains(body, "Hasn&#39;t accepted yet") && !strings.Contains(body, "Hasn't accepted yet") || strings.Contains(body, `name="approve"`) {
+		t.Error("owner's page after inviting is wrong")
+	}
+	if code := set("approve", "friend@example.com"); code != http.StatusConflict {
+		t.Errorf("approved before accepting: %d", code)
+	}
+
+	// The invited person can sign in, but learns nothing about the session.
+	fb := e.browser()
+	fb.signIn("friend@example.com", page)
+	blind := func(when string) string {
+		t.Helper()
+		for _, p := range []string{page, page + "?rev=1", "/", "/?q=secret"} {
+			if _, body, _ := fb.get(p); strings.Contains(body, "secret plan") || strings.Contains(body, "Demo ses_i") {
+				t.Errorf("%s: %s gives the session away", when, p)
+			}
+		}
+		_, body, _ := fb.get(page)
+		return body
+	}
+	body = blind("invited")
+	if !strings.Contains(body, page+"/accept") {
+		t.Fatal("no way to accept")
+	}
+	fcsrf := csrfRe.FindStringSubmatch(body)[1]
+	if code, _, _ := fb.post(page+"/access", url.Values{"csrf": {fcsrf}, "approve": {"friend@example.com"}}, ""); code != 404 {
+		t.Errorf("approved themselves: %d", code)
+	}
+	if code, _, _ := fb.post(page+"/accept", url.Values{}, ""); code != http.StatusForbidden {
+		t.Errorf("accept without csrf: %d", code)
+	}
+
+	// Accept. The owner hears about it once.
+	accept := func() {
+		t.Helper()
+		if code, _, h := fb.post(page+"/accept", url.Values{"csrf": {fcsrf}}, ""); code != http.StatusSeeOther || h.Get("Location") != page {
+			t.Fatalf("accept: %d", code)
+		}
+	}
+	accept()
+	if mail := e.mail.takeOther("owner@example.com"); !strings.Contains(mail, "friend@example.com accepted") || !strings.Contains(mail, page) {
+		t.Errorf("email to the owner: %q", mail)
+	}
+	accept()
+	if e.mail.takeOther("owner@example.com") != "" {
+		t.Error("accepting twice emails the owner twice")
+	}
+	if body := blind("accepted"); !strings.Contains(body, "Waiting for approval") {
+		t.Error("the page doesn't say they're waiting")
+	}
+	if _, body, _ := ob.get("/"); !strings.Contains(body, "waiting for your approval") {
+		t.Error("the owner's list doesn't mention it")
+	}
+	if _, body, _ := ob.get(page); !strings.Contains(body, `name="approve"`) {
+		t.Error("the owner can't approve")
+	}
+
+	// Approve.
+	if code := set("approve", "friend@example.com"); code != http.StatusSeeOther {
+		t.Fatalf("approve: %d", code)
+	}
+	if code, body, _ := fb.get(page); code != 200 || !strings.Contains(body, "secret plan") {
+		t.Errorf("approved reader: %d", code)
+	}
+	if mail := e.mail.takeOther("friend@example.com"); !strings.Contains(mail, "can now read") {
+		t.Errorf("email after approval: %q", mail)
+	}
+	if set("approve", "friend@example.com") != http.StatusSeeOther || set("add", "friend@example.com") != http.StatusSeeOther {
+		t.Error("repeating a step fails")
+	}
+	if m := e.mail.takeOther("friend@example.com"); m != "" {
+		t.Errorf("repeating a step emails again: %q", m)
+	}
+
+	// Removing ends access, and a new invitation starts from the beginning.
+	set("remove", "friend@example.com")
+	if code, _, _ := fb.get(page); code != 404 {
+		t.Errorf("removed reader: %d", code)
+	}
+	set("add", "friend@example.com")
+	blind("invited again")
+	accept()
+	set("remove", "friend@example.com")
+	if code := set("approve", "friend@example.com"); code != http.StatusConflict {
+		t.Errorf("approved after removal: %d", code)
+	}
+
+	// The API and CLI go through the same steps, and say so if email is down.
+	e.mail.fail = true
+	up, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_i", "secret plan", "more"), Grants: []string{"cli@example.com"}})
+	if err != nil || len(up.Grants) != 0 || len(up.Invites) != 1 || up.Invites[0].Emailed || up.Invites[0].Accepted {
+		t.Fatalf("upload: %+v %v", up, err)
+	}
+	e.mail.fail = false
+	if _, err := owner.Grants(ctx, res.ID, &api.GrantsRequest{Approve: []string{"cli@example.com"}}); !api.IsStatus(err, http.StatusUnprocessableEntity) {
+		t.Errorf("API approval before accepting: %v", err)
+	}
+	if _, err := e.db.AcceptInvite(ctx, res.ID, "cli@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := owner.MyTraces(ctx, "", ""); err != nil || len(l) != 1 || len(l[0].Invites) != 1 || !l[0].Invites[0].Accepted {
+		t.Errorf("list: %+v %v", l, err)
+	}
+	if got, err := owner.Grants(ctx, res.ID, &api.GrantsRequest{Approve: []string{"cli@example.com"}}); err != nil || len(got.Grants) != 1 || len(got.Invites) != 0 {
+		t.Errorf("API approval: %+v %v", got, err)
+	}
+
+	// Invitations end when the session is unshared.
+	if got, err := owner.Grants(ctx, res.ID, &api.GrantsRequest{Add: []string{"late@example.com"}}); err != nil || !got.Invites[0].Emailed {
+		t.Fatalf("invite: %+v %v", got, err)
+	}
+	if err := owner.Unshare(ctx, res.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.AcceptInvite(ctx, res.ID, "late@example.com"); !errors.Is(err, errNotFound) {
+		t.Errorf("accepted an unshared session: %v", err)
+	}
+	if ok, _ := e.db.CanSignIn(ctx, "late@example.com"); ok {
+		t.Error("an invitation to an unshared session still lets them sign in")
 	}
 }
 
@@ -772,7 +962,8 @@ func TestPrivateByDefault(t *testing.T) {
 	if code := set(owner, url.Values{"add": {"Bob@Example.com"}}); code != http.StatusSeeOther {
 		t.Errorf("add person: %d", code)
 	}
-	if code, _, _ := bob.get(page); code != 200 {
+	e.letIn(res.ID, "bob@example.com")
+	if code, body, _ := bob.get(page); code != 200 || !strings.Contains(body, "private plan") {
 		t.Errorf("added person opens it: %d", code)
 	}
 	if code, _, _ := root.get(page); code != 404 {

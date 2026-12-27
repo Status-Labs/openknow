@@ -51,12 +51,12 @@ func NewWeMailMailer(cfg WeMailConfig) (*WeMailMailer, error) {
 	}, nil
 }
 
-func (m *WeMailMailer) SendLoginLink(ctx context.Context, to, link string) error {
+func (m *WeMailMailer) Send(ctx context.Context, to, subject, text string) error {
 	body, err := json.Marshal(map[string]any{
 		"inbox_id": m.cfg.InboxID,
 		"to":       []string{to},
-		"subject":  loginSubject,
-		"text":     loginText(link),
+		"subject":  subject,
+		"text":     text,
 	})
 	if err != nil {
 		return err

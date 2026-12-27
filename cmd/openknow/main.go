@@ -31,9 +31,10 @@ Usage:
   openknow list                         recent sessions (• = current directory)
   openknow share [session] --dry-run    redact and preview locally; nothing is uploaded
   openknow share [session]              redact, confirm and upload; only you can read it
-  openknow share [session] --to EMAIL   ... you and this person (repeat --to for more)
+  openknow share [session] --to EMAIL   ... and invite this person to read it (repeat --to for more)
   openknow share [session] --team       ... every member of the server
-  openknow grant [trace] EMAIL...       let more people read a shared trace (--revoke to remove)
+  openknow grant [trace] EMAIL...       invite more people to read a shared trace (--revoke to remove)
+  openknow grant [trace] EMAIL --approve   let someone who accepted your invitation read it
   openknow grant [trace] --team         let every member read it (--team --revoke to stop)
   openknow unshare [trace]              permanently unshare a trace
   openknow hide NAME...                 always replace these names, such as customers (--remove to stop)
@@ -257,15 +258,15 @@ func cmdShare(args []string, out io.Writer) error {
 func previewReaders(t *trace.Trace, to []string, team bool) string {
 	_, client, err := signedIn()
 	if err != nil {
-		return readersText(team, mergeEmails(nil, to))
+		return readersText(team, mergeEmails(nil, to), nil)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	plan, err := planShare(ctx, client, t.Agent, t.SessionID, to, team)
 	if err != nil {
-		return readersText(team, mergeEmails(nil, to)) + ", plus anyone it's already shared with (couldn't reach the server to check)"
+		return readersText(team, mergeEmails(nil, to), nil) + ", plus anyone it's already shared with (couldn't reach the server to check)"
 	}
-	return readersText(plan.team, plan.grants)
+	return readersText(plan.team, plan.grants, plan.invites)
 }
 
 func printFindings(out io.Writer, st style, all []redact.Finding) {

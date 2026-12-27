@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -12,9 +13,9 @@ import (
 	"time"
 )
 
-// Mailer sends magic-link emails.
+// Mailer sends plain-text emails.
 type Mailer interface {
-	SendLoginLink(ctx context.Context, to, link string) error
+	Send(ctx context.Context, to, subject, text string) error
 }
 
 const loginSubject = "Your OpenKnow sign-in link"
@@ -25,13 +26,13 @@ func loginText(link string) string {
 		"If you didn't ask to sign in, you can ignore this email.\n"
 }
 
-// DevMailer logs the link instead of sending it. It is only allowed when the
+// DevMailer logs the email instead of sending it. It is only allowed when the
 // server's base URL is localhost.
 type DevMailer struct{ Log *slog.Logger }
 
-func (m DevMailer) SendLoginLink(_ context.Context, to, link string) error {
-	m.Log.Warn("dev mode: sign-in link (not emailed; configure OPENKNOW_SMTP_URL to send real email)",
-		"to", to, "link", link)
+func (m DevMailer) Send(_ context.Context, to, subject, text string) error {
+	m.Log.Warn("dev mode: not emailed; configure OPENKNOW_SMTP_URL to send real email",
+		"to", to, "subject", subject, "text", text)
 	return nil
 }
 
@@ -69,16 +70,19 @@ func NewSMTPMailer(rawURL, from string) (*SMTPMailer, error) {
 	return m, nil
 }
 
-func (m *SMTPMailer) SendLoginLink(ctx context.Context, to, link string) error {
+func (m *SMTPMailer) Send(ctx context.Context, to, subject, text string) error {
+	if strings.ContainsAny(to+subject, "\r\n") {
+		return errors.New("line break in an email header")
+	}
 	msg := strings.Join([]string{
 		"From: OpenKnow <" + m.from + ">",
 		"To: " + to,
-		"Subject: " + loginSubject,
+		"Subject: " + subject,
 		"Date: " + time.Now().UTC().Format(time.RFC1123Z),
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=utf-8",
 		"",
-		strings.ReplaceAll(loginText(link), "\n", "\r\n"),
+		strings.ReplaceAll(text, "\n", "\r\n"),
 	}, "\r\n")
 
 	d := net.Dialer{Timeout: 15 * time.Second}

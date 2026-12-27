@@ -190,7 +190,7 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, team, yes bo
 		return fmt.Errorf("%s runs an older version that shows every share to all its members; ask its admin to update it, or pass --team if that's what you want", cfg.Server)
 	}
 
-	readers := st.bold(readersText(plan.team, plan.grants))
+	readers := st.bold(readersText(plan.team, plan.grants, plan.invites))
 	var prompt string
 	if prev == nil {
 		printFindings(out, st, findings)
@@ -254,18 +254,18 @@ func upload(t *trace.Trace, findings []redact.Finding, to []string, team, yes bo
 	default:
 		fmt.Fprintf(out, "%s Updated to rev %d %s\n", st.green("✓"), res.Rev, st.dim("(same link)"))
 	}
-	st.label(out, "Readers", readersText(res.Team || !plan.private, res.Grants))
+	st.label(out, "Readers", readersText(res.Team || !plan.private, res.Grants, inviteEmails(res.Invites)))
 	st.label(out, "Link", st.accent(res.URL))
 	if len(to) > 0 || team {
-		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with their email address."))
+		fmt.Fprintln(out, st.dim(nextStep(res.URL, to, res.Invites)))
 		var before []string
 		if prev != nil {
-			before = prev.Grants
+			before = append(inviteEmails(prev.Invites), prev.Grants...)
 		}
 		if undo := undoText(res.URL, team && plan.private && (prev == nil || !prev.Team), before, to); undo != "" {
 			fmt.Fprintln(out, undo)
 		}
-	} else if !res.Team && plan.private && len(res.Grants) == 0 {
+	} else if !res.Team && plan.private && len(res.Grants)+len(res.Invites) == 0 {
 		fmt.Fprintln(out, st.dim("To let others read it: openknow grant "+res.URL+" EMAIL, or --team for every member."))
 	}
 	return nil

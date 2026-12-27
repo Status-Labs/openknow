@@ -48,6 +48,8 @@ type pageData struct {
 	ServerURL string
 	Filter    traceFilter // home
 	Dashboard *dashboardView
+	Invite    *pendingInvite  // invitation page
+	Pending   []pendingInvite // home
 }
 
 type pages struct {
@@ -76,7 +78,7 @@ func newPages() *pages {
 	}
 	base := template.Must(template.New("pages").Funcs(funcs).Parse(pagesTmpl + docsTmpl + dashboardTmpl))
 	p := &pages{byName: map[string]*template.Template{}}
-	for _, name := range []string{"login", "sent", "confirm", "expired", "home", "dashboard", "tokens", "docs", "error"} {
+	for _, name := range []string{"login", "sent", "confirm", "expired", "home", "dashboard", "tokens", "docs", "invite", "error"} {
 		t := template.Must(base.Clone())
 		template.Must(t.New("body").Parse(`{{template "` + name + `-body" .}}`))
 		p.byName[name] = t
@@ -133,8 +135,13 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request, sess *sessio
 		s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "Please try again in a moment.")
 		return
 	}
+	pending, err := s.db.PendingInvites(r.Context(), sess.Email)
+	if err != nil {
+		s.log.Error("list invites", "err", err)
+	}
 	s.render(w, r, http.StatusOK, "home", pageData{
-		Title: "Traces", Wide: true, Session: sess, Traces: traces, Filter: f,
+		Pending: pending,
+		Title:   "Traces", Wide: true, Session: sess, Traces: traces, Filter: f,
 		CanUpload: canUpload(sess.Role), Team: isTeam(sess.Role), ServerURL: s.cfg.BaseURL.String(),
 	})
 }
@@ -158,6 +165,12 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, sess *sessi
 	ctx := r.Context()
 	row, err := s.db.ViewableTrace(ctx, id, sess.Email)
 	if errors.Is(err, errNotFound) {
+		if invite, err := s.db.InviteFor(ctx, id, sess.Email); err == nil {
+			s.render(w, r, http.StatusOK, "invite", pageData{Title: "Invitation", Session: sess, Invite: invite})
+			return
+		} else if !errors.Is(err, errNotFound) {
+			s.log.Error("load invite", "err", err)
+		}
 		s.notFound(w, r, sess)
 		return
 	}
@@ -193,7 +206,11 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, sess *sessi
 	access := render.Access{Team: row.Team}
 	if row.OwnerEmail == sess.Email {
 		access.Owner = true
-		if access.Readers, err = s.db.Readers(ctx, id); err != nil {
+		access.Readers, err = s.db.Readers(ctx, id)
+		if err == nil {
+			access.Invites, err = s.db.Invites(ctx, id)
+		}
+		if err != nil {
 			s.log.Error("list readers", "err", err)
 			s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "Please try again in a moment.")
 			return
@@ -210,8 +227,8 @@ func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, sess *sessi
 	w.Write(page) //nolint:errcheck
 }
 
-// handleAccess changes who can read the signed-in owner's trace: add or remove
-// one email address, or turn team access on or off.
+// handleAccess changes who can read the signed-in owner's trace: invite, approve or
+// remove one email address, or turn team access on or off.
 func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request, sess *session) {
 	id := r.PathValue("id")
 	if sess == nil {
@@ -227,6 +244,9 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request, sess *sess
 		}
 		c.Add = []string{email}
 	}
+	if v := r.PostForm.Get("approve"); v != "" {
+		c.Approve = []string{normalizeEmail(v)}
+	}
 	if v := r.PostForm.Get("remove"); v != "" {
 		c.Remove = []string{normalizeEmail(v)}
 	}
@@ -234,14 +254,17 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request, sess *sess
 		on := v == "on"
 		c.Team = &on
 	}
-	_, err := s.db.UpdateAccess(r.Context(), id, sess.Email, c)
+	access, err := s.db.UpdateAccess(r.Context(), id, sess.Email, c)
 	switch {
 	case errors.Is(err, errNotFound), errors.Is(err, errRevoked):
 		s.notFound(w, r, sess)
+	case errors.Is(err, errNotAccepted):
+		s.errorPage(w, r, sess, http.StatusConflict, "Nobody to approve", "That invitation was removed or hasn't been accepted yet. Open the session again to see who's waiting.")
 	case err != nil:
 		s.log.Error("change access", "err", err)
 		s.errorPage(w, r, sess, http.StatusInternalServerError, "Something went wrong", "Who can read this session may not have changed. Open it again to check.")
 	default:
+		s.notifyAccess(r.Context(), id, sess.Email, &access)
 		http.Redirect(w, r, "/t/"+id, http.StatusSeeOther)
 	}
 }

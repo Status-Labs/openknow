@@ -65,6 +65,8 @@ type sharePlan struct {
 	// Who could read it afterwards, besides the owner.
 	team   bool
 	grants []string
+	// Who still has to accept and be approved first.
+	invites []string
 }
 
 // planShare works out who could read a session once it's uploaded with these
@@ -81,6 +83,17 @@ func planShare(ctx context.Context, c *api.Client, agent, sessionID string, to [
 		p.grants = mergeEmails(p.prev.Grants, to)
 	} else if list.BotDefaultTeam && len(to) == 0 {
 		p.team = true
+	}
+	if list.ApproveReaders {
+		p.grants = nil
+		if p.prev != nil {
+			p.grants, p.invites = p.prev.Grants, inviteEmails(p.prev.Invites)
+		}
+		for _, e := range to {
+			if !slices.Contains(p.grants, e) {
+				p.invites = mergeEmails(p.invites, []string{e})
+			}
+		}
 	}
 	return p, nil
 }
@@ -165,18 +178,64 @@ func splitRefAndEmails(args []string) (string, []string, error) {
 }
 
 // readersText says who can read a trace, in full: it's what people check before
-// they upload.
-func readersText(team bool, grants []string) string {
+// they upload. invites are people who can't read it yet.
+func readersText(team bool, grants, invites []string) string {
 	who := strings.Join(grants, ", ")
+	text := "only you"
 	switch {
 	case team && who != "":
-		return "every member of this server, plus " + who
+		text = "every member of this server, plus " + who
 	case team:
-		return "every member of this server"
+		text = "every member of this server"
 	case who != "":
-		return "you and " + who
+		text = "you and " + who
 	}
-	return "only you"
+	if len(invites) > 0 {
+		text += "; once they accept and you approve: " + strings.Join(invites, ", ")
+	}
+	return text
+}
+
+func inviteEmails(invites []api.Invite) []string {
+	var out []string
+	for _, i := range invites {
+		out = append(out, i.Email)
+	}
+	return out
+}
+
+// nextStep tells the owner what the people they just added need, given what the
+// server says about them now.
+func nextStep(url string, added []string, invites []api.Invite) string {
+	var emailed, notEmailed, waiting []string
+	for _, i := range invites {
+		switch {
+		case !slices.Contains(added, i.Email):
+		case i.Accepted:
+			waiting = append(waiting, i.Email)
+		case i.Emailed:
+			emailed = append(emailed, i.Email)
+		default:
+			notEmailed = append(notEmailed, i.Email)
+		}
+	}
+	if len(emailed)+len(notEmailed)+len(waiting) == 0 {
+		return "Send them the link. They'll sign in with their email address."
+	}
+	var lines []string
+	if len(emailed) > 0 {
+		lines = append(lines, "Emailed an invitation to "+strings.Join(emailed, ", ")+".")
+	}
+	if len(notEmailed) > 0 {
+		lines = append(lines, "Couldn't email "+strings.Join(notEmailed, ", ")+". Send them the link yourself.")
+	}
+	if len(emailed)+len(notEmailed) > 0 {
+		lines = append(lines, "When they accept, you'll get an email. They can't read it until you approve them.")
+	}
+	if len(waiting) > 0 {
+		lines = append(lines, "Already accepted. Approve: openknow grant "+url+" "+strings.Join(waiting, " ")+" --approve")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // undoText is the command that takes back access just given to list and, with
@@ -200,6 +259,7 @@ func undoText(url string, team bool, before, list []string) string {
 func cmdGrant(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("grant", flag.ContinueOnError)
 	revoke := fs.Bool("revoke", false, "remove these readers instead of adding them")
+	approve := fs.Bool("approve", false, "let people who accepted your invitation read it")
 	team := fs.Bool("team", false, "every member of the server")
 	pos, err := parseInterspersed(fs, args)
 	if err != nil {
@@ -210,7 +270,10 @@ func cmdGrant(args []string, out io.Writer) error {
 		return err
 	}
 	if len(list) == 0 && !*team {
-		return errors.New("usage: openknow grant [trace] EMAIL...|--team [--revoke]")
+		return errors.New("usage: openknow grant [trace] EMAIL...|--team [--revoke] | EMAIL... --approve")
+	}
+	if *approve && (*revoke || *team) {
+		return errors.New("--approve works on its own, with email addresses")
 	}
 	_, c, err := signedIn()
 	if err != nil {
@@ -226,6 +289,9 @@ func cmdGrant(args []string, out io.Writer) error {
 	if *revoke {
 		req = &api.GrantsRequest{Remove: list}
 	}
+	if *approve {
+		req = &api.GrantsRequest{Approve: list}
+	}
 	if *team {
 		on := !*revoke
 		req.Team = &on
@@ -238,9 +304,15 @@ func cmdGrant(args []string, out io.Writer) error {
 		return err
 	}
 	st := newStyle(os.Stdout)
+	invites := inviteEmails(access.Invites)
 	verb := "Granted"
-	if *revoke {
+	switch {
+	case *revoke:
 		verb = "Revoked"
+	case *approve:
+		verb = "Approved"
+	case len(list) > 0 && slices.ContainsFunc(list, func(e string) bool { return slices.Contains(invites, e) }):
+		verb = "Invited"
 	}
 	who := []string(list)
 	if *team {
@@ -248,11 +320,15 @@ func cmdGrant(args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "%s %s %s\n", st.green("✓"), verb, strings.Join(who, ", "))
 	st.label(out, "Trace", st.bold(t.Title))
-	st.label(out, "Readers", readersText(access.Team, access.Grants))
+	st.label(out, "Readers", readersText(access.Team, access.Grants, invites))
 	st.label(out, "Link", st.accent(t.URL))
+	if *approve {
+		// An older server ignores approvals, and had already let them read it.
+		return nil
+	}
 	if !*revoke {
-		fmt.Fprintln(out, st.dim("Send them the link. They'll sign in with their email address."))
-		if undo := undoText(t.URL, *team && !t.Team, t.Grants, list); undo != "" {
+		fmt.Fprintln(out, st.dim(nextStep(t.URL, list, access.Invites)))
+		if undo := undoText(t.URL, *team && !t.Team, append(inviteEmails(t.Invites), t.Grants...), list); undo != "" {
 			fmt.Fprintln(out, undo)
 		}
 	}
@@ -289,7 +365,7 @@ func cmdUnshare(args []string, out io.Writer) error {
 		return nil
 	}
 	st.label(out, "Trace", fmt.Sprintf("%s  %s", st.bold(t.Title), st.dim(fmt.Sprintf("(rev %d · %s)", t.Rev, t.URL))))
-	st.label(out, "Readers", readersText(t.Team, t.Grants))
+	st.label(out, "Readers", readersText(t.Team, t.Grants, inviteEmails(t.Invites)))
 	fmt.Fprintln(out, st.yellow("Unsharing is permanent: the link stops working for everyone, including you,"))
 	fmt.Fprintln(out, st.yellow("and this session can't be shared again."))
 	if !*yes {
