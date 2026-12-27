@@ -12,11 +12,13 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Status-Labs/openknow/internal/api"
 	"github.com/Status-Labs/openknow/internal/trace"
@@ -107,6 +109,14 @@ func (e *env) member(email string) *api.Client {
 	e.t.Helper()
 	ctx := context.Background()
 	if err := e.db.SetUserRole(ctx, email, RoleMember); err != nil {
+		e.t.Fatal(err)
+	}
+	return e.tokenClient(email)
+}
+
+func (e *env) roleClient(email, role string) *api.Client {
+	e.t.Helper()
+	if err := e.db.SetUserRole(context.Background(), email, role); err != nil {
 		e.t.Fatal(err)
 	}
 	return e.tokenClient(email)
@@ -1050,6 +1060,212 @@ func TestNotesAndSearch(t *testing.T) {
 	}
 	if rows, err := e.db.DashboardTraces(ctx, "bob@example.com", time.Time{}); err != nil || len(rows) != 1 {
 		t.Errorf("dashboard counts %d sessions, want 1 (%v)", len(rows), err)
+	}
+}
+
+func TestSearchAndReadAPI(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	alice, bob, guest := e.member("alice@example.com"), e.member("bob@example.com"), e.roleClient("guest@example.com", RoleGuest)
+	up := func(tr *trace.Trace, team bool, to ...string) string {
+		t.Helper()
+		res, err := alice.Upload(ctx, &api.UploadRequest{Trace: tr, Team: team, Grants: to})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.ID
+	}
+	note := &trace.Trace{SchemaVersion: trace.SchemaVersion, Agent: trace.NoteAgent, NoteType: "bug", SessionID: "note_1", Title: "Resolver retries",
+		Cwd: "shop", Messages: []trace.Message{{Role: trace.RoleAssistant, Text: "**Cause:** the podman dns timeout was too short."}}}
+	noteID := up(note, true)
+	ses := sampleTrace("ses_1", "hello", strings.Repeat("filler ", 2000)+"podman dns timeouts everywhere", "unrelated")
+	ses.Messages = append(ses.Messages, trace.Message{Role: trace.RoleAssistant, Text: "Checking.", Tools: []trace.Tool{
+		{Name: "bash", Input: map[string]any{"command": "dig walrus.test"}, Output: "connection refused by gateway", Error: true},
+		{Name: "bash", Input: map[string]any{"command": "true"}, Output: "quietly fine"}}})
+	sesID := up(ses, true)
+	secretID := up(sampleTrace("ses_2", "podman dns timeout in private"), false, "guest@example.com")
+
+	search := func(c *api.Client, q, kind string) []string {
+		t.Helper()
+		res, err := c.Search(ctx, &api.SearchRequest{Query: q, Kind: kind})
+		if err != nil {
+			t.Fatal(q, err)
+		}
+		ids := []string{}
+		for _, r := range res.Results {
+			ids = append(ids, r.ID)
+		}
+		return ids
+	}
+	for _, c := range []struct {
+		q, kind string
+		want    []string
+	}{
+		{"podman dns timeout", "", []string{noteID, sesID}},
+		{"the podman timeouts", "", []string{noteID, sesID}},    // another form, and a common word
+		{"podman dns missingword", "", []string{noteID, sesID}}, // two of three
+		{"podman absent missingword", "", nil},                  // one of three
+		{"retry", "", []string{noteID}},
+		{"podman", "notes", []string{noteID}},
+		{"podman", "sessions", []string{sesID}},
+		{"podman -everywhere", "", []string{noteID}},
+		{`"dns podman"`, "", nil},
+		{`"podman dns"`, "", []string{noteID, sesID}},
+		{"refused gateway", "", []string{sesID}}, // what a failed command printed
+		{"quietly", "", nil},                     // but not what others did
+		{"private", "", nil},
+		{`' ) | :* & \\ "`, "", nil},
+		{"the", "", []string{noteID}},
+	} {
+		if got := search(bob, c.q, c.kind); !slices.Equal(got, c.want) && len(got)+len(c.want) > 0 {
+			t.Errorf("%q %s: %v, want %v", c.q, c.kind, got, c.want)
+		}
+	}
+	if got := search(alice, "private", ""); !slices.Equal(got, []string{secretID}) {
+		t.Errorf("the owner finds %v", got)
+	}
+
+	// An invitation isn't access.
+	unreadable := func(c *api.Client, id string) {
+		t.Helper()
+		if _, err := c.Read(ctx, id, &api.ReadRequest{}); !api.IsStatus(err, http.StatusNotFound) {
+			t.Errorf("read: %v", err)
+		}
+	}
+	if got := search(guest, "podman", ""); len(got) != 0 {
+		t.Errorf("a guest finds %v", got)
+	}
+	unreadable(guest, secretID)
+	unreadable(guest, sesID)
+	unreadable(bob, secretID)
+	unreadable(bob, "missing")
+	e.letIn(secretID, "guest@example.com")
+	if got := search(guest, "podman", ""); !slices.Equal(got, []string{secretID}) {
+		t.Errorf("an approved guest finds %v", got)
+	}
+
+	res, err := bob.Search(ctx, &api.SearchRequest{Query: "podman timeout", Kind: "sessions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := res.Results[0]; r.Message != 2 || !strings.Contains(r.Excerpt, "podman dns timeouts") || len(r.Excerpt) > 400 ||
+		r.Mine || r.Owner != "alice@example.com" || r.Project != "repo" || r.Type != "session" {
+		t.Errorf("result: %+v", r)
+	}
+
+	read := func(id string, req api.ReadRequest) *api.ReadResponse {
+		t.Helper()
+		out, err := bob.Read(ctx, id, &req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if r := read(noteID, api.ReadRequest{Find: "nothing"}); len(r.Parts) != 1 || r.Parts[0].Text != note.Messages[0].Text || r.Type != "bug" {
+		t.Errorf("note: %+v", r)
+	}
+	if r := read(sesID, api.ReadRequest{Find: "podman timeout"}); len(r.Parts) != 1 || r.Found != 1 || r.Parts[0].Message != 2 || !r.Parts[0].Cut ||
+		!strings.Contains(r.Parts[0].Text, "podman dns timeouts") {
+		t.Errorf("find: %+v", r)
+	}
+	if r := read(sesID, api.ReadRequest{}); len(r.Parts) != 4 || r.Next != 0 || r.Messages != 4 ||
+		!strings.Contains(r.Parts[3].Text, "[bash] dig walrus.test\n[failed] connection refused") {
+		t.Errorf("page: %+v", r)
+	}
+	if r := read(sesID, api.ReadRequest{Message: 2}); len(r.Parts) != 1 || r.Parts[0].Cut || len(r.Parts[0].Text) < 14000 {
+		t.Errorf("one message: %+v", r)
+	}
+	if _, err := bob.Read(ctx, sesID, &api.ReadRequest{Message: 5}); !api.IsStatus(err, http.StatusBadRequest) {
+		t.Errorf("past the end: %v", err)
+	}
+	for _, req := range []api.SearchRequest{{Query: " "}, {Query: strings.Repeat("x", 501)}, {Query: "x", Kind: "people"}} {
+		if _, err := bob.Search(ctx, &req); !api.IsStatus(err, http.StatusBadRequest) {
+			t.Errorf("%.20q: %v", req.Query, err)
+		}
+	}
+
+	if err := e.db.SetUser(ctx, "ci@example.com", RoleMember, KindBot); err != nil {
+		t.Fatal(err)
+	}
+	bot := e.tokenClient("ci@example.com")
+	if _, err := bot.Search(ctx, &api.SearchRequest{Query: "podman"}); !api.IsStatus(err, http.StatusForbidden) {
+		t.Errorf("bot search: %v", err)
+	}
+	if _, err := bot.Read(ctx, sesID, &api.ReadRequest{}); !api.IsStatus(err, http.StatusForbidden) {
+		t.Errorf("bot read: %v", err)
+	}
+
+	if err := alice.Unshare(ctx, noteID); err != nil {
+		t.Fatal(err)
+	}
+	unreadable(bob, noteID)
+	if got := search(bob, "podman", ""); !slices.Equal(got, []string{sesID}) {
+		t.Errorf("after unsharing: %v", got)
+	}
+}
+
+// Words that are near each other count for more than words scattered over a session.
+func TestSearchPrefersWordsTogether(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	c := e.member("a@example.com")
+	gap := strings.Repeat(" filler", 200)
+	for id, text := range map[string]string{"together": "x" + gap + " podman dns timeout", "apart": "podman" + gap + " dns" + gap + " timeout" + gap + " podman podman"} {
+		if _, err := c.Upload(ctx, &api.UploadRequest{Trace: sampleTrace(id, text)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, limit := range []int{1, 5} {
+		res, err := c.Search(ctx, &api.SearchRequest{Query: "podman dns timeout", Limit: limit})
+		if err != nil || len(res.Results) != min(limit, 2) || res.Results[0].Title != "Demo together" || !strings.Contains(res.Results[0].Excerpt, "podman dns timeout") {
+			t.Errorf("limit %d: %+v %v", limit, res, err)
+		}
+	}
+}
+
+func TestFindShowsWhatMatches(t *testing.T) {
+	tr := sampleTrace("s")
+	for range 20 {
+		tr.Messages = append(tr.Messages, trace.Message{Role: trace.RoleAssistant, Text: "ok", Tools: []trace.Tool{
+			{Name: "bash", Output: strings.Repeat("noise ", 5000)},
+			{Name: "bash", Output: strings.Repeat("noise ", 5000) + "zebra" + strings.Repeat(" noise", 5000)}}})
+	}
+	q := &searchQuery{terms: []queryTerm{{text: "zebra", re: wordRe("zebra", "zebra")}}}
+	parts, found := findParts(tr, q)
+	if found != 20 || len(parts) < 10 {
+		t.Fatalf("shows %d of %d", len(parts), found)
+	}
+	for _, p := range parts {
+		if strings.Count(p.Text, "[bash]") != 1 || !strings.Contains(p.Text, "zebra") || !p.Cut {
+			t.Fatalf("message %d: %.80q", p.Message, p.Text)
+		}
+	}
+}
+
+func TestReadPages(t *testing.T) {
+	var texts []string
+	for range 30 {
+		texts = append(texts, strings.Repeat("héllo ", 1000))
+	}
+	tr := sampleTrace("s", texts...)
+	seen, from := 0, 1
+	for from > 0 {
+		var parts []api.Part
+		size := 0
+		parts, next := pageParts(tr, from)
+		for _, p := range parts {
+			if seen++; p.Message != seen || !p.Cut || !utf8.ValidString(p.Text) {
+				t.Fatalf("message %d, want %d", p.Message, seen)
+			}
+			size += len(p.Text)
+		}
+		if size > readBytes {
+			t.Fatalf("a page of %d bytes", size)
+		}
+		from = next
+	}
+	if seen != 30 {
+		t.Errorf("saw %d messages", seen)
 	}
 }
 

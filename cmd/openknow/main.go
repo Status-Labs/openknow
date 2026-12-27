@@ -41,6 +41,9 @@ Usage:
   openknow skill install                share from inside a Claude Code or OpenCode chat
   openknow note FILE.md --type TYPE --title TITLE   save a short write-up (bug, breakthrough or lesson)
   openknow lessons on|off               have your agent offer to save write-ups; it asks every time
+  openknow search "WORDS"               find notes and sessions you can read (--notes or --sessions for one kind)
+  openknow read LINK                    print one as text (--find "WORDS" for the parts of a session that match)
+  openknow recall on|off                have your agent search them when it's stuck
   openknow version
 
 [session] is a session id or unique prefix. [trace] is a trace link, trace id or session id.
@@ -80,6 +83,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return cmdSkill(args[1:], stdout)
 	case "lessons":
 		return cmdLessons(args[1:], stdout)
+	case "recall":
+		return cmdRecall(args[1:], stdout)
+	case "search":
+		return cmdSearch(args[1:], stdout)
+	case "read":
+		return cmdRead(args[1:], stdout)
 	case "version", "--version":
 		fmt.Fprintln(stdout, "openknow", version)
 		return nil

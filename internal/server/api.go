@@ -18,6 +18,7 @@ import (
 
 const (
 	maxSearchBytes = 500_000
+	maxErrorBytes  = 2_000 // of each failed tool call, for search
 	maxGrants      = 50
 )
 
@@ -283,8 +284,9 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// searchText is what the full-text index covers: title, message text, and
-// tool names and arguments, capped in size.
+// searchText is what the full-text index covers: title, message text, tool names
+// and arguments, and what failed tool calls printed. It's capped in size, with the
+// errors last.
 func searchText(t *trace.Trace) string {
 	var b strings.Builder
 	add := func(s string) {
@@ -298,12 +300,13 @@ func searchText(t *trace.Trace) string {
 		add(m.Text)
 		for _, tool := range m.Tools {
 			add(tool.Name)
-			if in, ok := tool.Input.(map[string]any); ok {
-				for _, k := range []string{"command", "filePath", "path", "pattern", "url", "query", "description"} {
-					if v, ok := in[k].(string); ok {
-						add(v)
-					}
-				}
+			add(toolInput(tool))
+		}
+	}
+	for _, m := range t.Messages {
+		for _, tool := range m.Tools {
+			if tool.Error {
+				add(trace.Truncate(tool.Output, maxErrorBytes))
 			}
 		}
 	}

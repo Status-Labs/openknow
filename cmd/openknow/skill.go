@@ -24,10 +24,16 @@ var skillMD []byte
 //go:embed skill/lessons/SKILL.md
 var lessonsMD []byte
 
+// recallMD teaches an agent to search OpenKnow. It's separate for the same reason.
+//
+//go:embed skill/recall/SKILL.md
+var recallMD []byte
+
 // Marks identify files these commands wrote, so they never touch others.
 var (
 	skillMark   = []byte("<!-- Installed by `openknow skill install`")
 	lessonsMark = []byte("<!-- Installed by `openknow lessons on`")
+	recallMark  = []byte("<!-- Installed by `openknow recall on`")
 )
 
 // skillPaths returns where a skill goes. Claude Code and OpenCode both read
@@ -103,37 +109,63 @@ func cmdSkill(args []string, out io.Writer) error {
 	if err := writeSkill(paths, skillMD, out); err != nil {
 		return err
 	}
-	// Bring the lessons skill up to date too, but only where it's turned on.
-	if _, on, err := ownSkills("openknow-lessons", lessonsMark); err == nil {
-		if err := writeSkill(on, lessonsMD, out); err != nil {
-			return err
+	// Bring the optional skills up to date too, but only where they're turned on.
+	for _, s := range []optionalSkill{lessons, recall} {
+		if _, on, err := ownSkills(s.name, s.mark); err == nil {
+			if err := writeSkill(on, s.data, out); err != nil {
+				return err
+			}
 		}
 	}
 	fmt.Fprintln(out, "In a new chat, type /openknow in Claude Code or @openknow in OpenCode, or just ask to share the session.")
 	fmt.Fprintln(out, "To have your agent offer to save solved bugs and lessons, run: openknow lessons on")
+	fmt.Fprintln(out, "To have it search what's already been solved, run: openknow recall on")
 	loginHint(out)
 	return nil
 }
 
-func cmdLessons(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("lessons", flag.ContinueOnError)
-	pos, err := parseInterspersed(fs, args)
+// optionalSkill is a skill that people turn on and off with a command of its own.
+type optionalSkill struct {
+	command, name string
+	mark, data    []byte
+	on, off       string // what to say afterwards
+}
+
+var (
+	lessons = optionalSkill{
+		command: "lessons", name: "openknow-lessons", mark: lessonsMark, data: lessonsMD,
+		on: "In new chats, your agent will offer to save solved bugs, breakthroughs and lessons as short notes.\n" +
+			"It's told to show you each one and ask before uploading. Turn it off with: openknow lessons off",
+		off: "Your agent won't offer to save lessons in new chats.",
+	}
+	recall = optionalSkill{
+		command: "recall", name: "openknow-recall", mark: recallMark, data: recallMD,
+		on: "In new chats, your agent will search the notes and sessions you can read when it's stuck or on unfamiliar ground.\n" +
+			"What it finds becomes part of your chat, so your AI provider sees it too. Turn it off with: openknow recall off",
+		off: "Your agent won't search OpenKnow on its own in new chats.",
+	}
+)
+
+func cmdLessons(args []string, out io.Writer) error { return lessons.toggle(args, out) }
+func cmdRecall(args []string, out io.Writer) error  { return recall.toggle(args, out) }
+
+func (s optionalSkill) toggle(args []string, out io.Writer) error {
+	pos, err := parseInterspersed(flag.NewFlagSet(s.command, flag.ContinueOnError), args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 || pos[0] != "on" && pos[0] != "off" {
-		return errors.New("usage: openknow lessons on|off")
+		return fmt.Errorf("usage: openknow %s on|off", s.command)
 	}
-	paths, existing, err := ownSkills("openknow-lessons", lessonsMark)
+	paths, existing, err := ownSkills(s.name, s.mark)
 	if err != nil {
 		return err
 	}
 	if pos[0] == "on" {
-		if err := writeSkill(paths, lessonsMD, out); err != nil {
+		if err := writeSkill(paths, s.data, out); err != nil {
 			return err
 		}
-		fmt.Fprintln(out, "In new chats, your agent will offer to save solved bugs, breakthroughs and lessons as short notes.")
-		fmt.Fprintln(out, "It's told to show you each one and ask before uploading. Turn it off with: openknow lessons off")
+		fmt.Fprintln(out, s.on)
 		loginHint(out)
 		return nil
 	}
@@ -143,6 +175,6 @@ func cmdLessons(args []string, out io.Writer) error {
 		}
 		os.Remove(filepath.Dir(p)) //nolint:errcheck // only if it's empty
 	}
-	fmt.Fprintln(out, newStyle(os.Stdout).green("✓"), "Your agent won't offer to save lessons in new chats.")
+	fmt.Fprintln(out, newStyle(os.Stdout).green("✓"), s.off)
 	return nil
 }

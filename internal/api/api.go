@@ -104,6 +104,65 @@ type GrantsResponse struct {
 	Team    bool     `json:"team"`
 }
 
+// SearchRequest is the body of POST /api/search.
+type SearchRequest struct {
+	Query string `json:"query"`          // words, "quoted phrases" and -excluded words
+	Kind  string `json:"kind,omitempty"` // notes or sessions; empty for both
+	Limit int    `json:"limit,omitempty"`
+}
+
+// TraceMeta describes a note or session the caller can read.
+type TraceMeta struct {
+	ID        string    `json:"id"`
+	URL       string    `json:"url"`
+	Type      string    `json:"type"` // session, bug, breakthrough or lesson
+	Title     string    `json:"title"`
+	Agent     string    `json:"agent,omitempty"`
+	Project   string    `json:"project,omitempty"`
+	Owner     string    `json:"owner"`
+	Mine      bool      `json:"mine"`
+	Messages  int       `json:"messages"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// SearchResponse is returned by POST /api/search, best results first.
+type SearchResponse struct {
+	Words   int            `json:"words"` // how many words were searched for
+	Results []SearchResult `json:"results"`
+}
+
+// SearchResult is one note or session. Excerpt is from the message that matches best.
+type SearchResult struct {
+	TraceMeta
+	Matched int    `json:"matched"` // how many of the words it has
+	Message int    `json:"message,omitempty"`
+	Excerpt string `json:"excerpt,omitempty"`
+}
+
+// ReadRequest is the body of POST /api/traces/{id}/read. A note is always returned
+// whole. For a session, set at most one field; the default is the first page.
+type ReadRequest struct {
+	Find    string `json:"find,omitempty"`    // only messages that match
+	From    int    `json:"from,omitempty"`    // messages from this number on
+	Message int    `json:"message,omitempty"` // one message, with less cut from it
+}
+
+// ReadResponse is part of a session, or a whole note, as plain text.
+type ReadResponse struct {
+	TraceMeta
+	Parts []Part `json:"parts"`
+	Next  int    `json:"next,omitempty"`  // continue from this message
+	Found int    `json:"found,omitempty"` // messages that match; Parts has the best
+}
+
+// Part is one message, with its tool calls.
+type Part struct {
+	Message int    `json:"message"`
+	Role    string `json:"role"`
+	Text    string `json:"text"`
+	Cut     bool   `json:"cut,omitempty"` // something long was shortened
+}
+
 // Error is the JSON error body for non-2xx responses.
 type Error struct {
 	Error    string           `json:"error"`
@@ -177,6 +236,18 @@ func (c *Client) TraceList(ctx context.Context, agent, sessionID string) (*Trace
 func (c *Client) Grants(ctx context.Context, id string, req *GrantsRequest) (*GrantsResponse, error) {
 	var out GrantsResponse
 	return &out, c.do(ctx, http.MethodPost, "/api/traces/"+id+"/grants", req, &out)
+}
+
+// Search finds notes and sessions the caller can read.
+func (c *Client) Search(ctx context.Context, req *SearchRequest) (*SearchResponse, error) {
+	var out SearchResponse
+	return &out, c.do(ctx, http.MethodPost, "/api/search", req, &out)
+}
+
+// Read returns a note or part of a session.
+func (c *Client) Read(ctx context.Context, id string, req *ReadRequest) (*ReadResponse, error) {
+	var out ReadResponse
+	return &out, c.do(ctx, http.MethodPost, "/api/traces/"+id+"/read", req, &out)
 }
 
 // Unshare permanently unshares one of the caller's traces.

@@ -124,6 +124,11 @@ In a Claude Code or OpenCode chat, `openknow` uses that chat unless you name a s
 `openknow note FILE.md --type bug --title TITLE` saves a short write-up. `openknow lessons on` adds a
 second skill that has the agent offer to write one, and ask every time.
 
+`openknow search "WORDS"` finds notes and sessions you can read, and `openknow read LINK` prints one as
+text (`--find "WORDS"` for the matching parts of a session, `--json` for scripts). `openknow recall on`
+adds a skill that has the agent search when it's stuck. Search words are redacted before they're sent,
+and bot tokens can't search or read.
+
 Set `CLAUDE_CONFIG_DIR` if your Claude Code folder isn't `~/.claude`, and `OPENCODE_DB` to read
 a different OpenCode database. The default is
 `~/.local/share/opencode/opencode.db`, which is opened read-only.
