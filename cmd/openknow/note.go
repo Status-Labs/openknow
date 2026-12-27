@@ -48,7 +48,11 @@ func cmdNote(args []string, out io.Writer) error {
 		Messages: []trace.Message{{Role: trace.RoleAssistant, Text: text}},
 	}
 	note.SessionID = noteID(note)
-	red, findings := redact.Trace(note)
+	known, err := privateNames()
+	if err != nil {
+		return err
+	}
+	red, findings := redact.Trace(note, known...)
 
 	st := newStyle(os.Stdout)
 	st.label(out, "Note", fmt.Sprintf("%s  %s", st.bold(red.Title), st.dim(fmt.Sprintf("(%s · %s)", trace.NoteTypes[*kind], red.Cwd))))

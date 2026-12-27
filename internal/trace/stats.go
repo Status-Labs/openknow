@@ -2,6 +2,7 @@ package trace
 
 import (
 	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -32,16 +33,19 @@ type Stats struct {
 
 var markerRe = regexp.MustCompile(`\[REDACTED:([a-z0-9_-]+)\]`)
 
+// StandInRe matches what replaces a personal detail, such as [EMAIL_1].
+var StandInRe = regexp.MustCompile(`\[(EMAIL|CARD|IBAN|PERSON|USER|HOST|NAME)_([0-9]{1,6})\]`)
+
 // ComputeStats summarizes t. Redactions are counted from the markers already
 // in the (redacted) text, so no secret or client claim is involved.
 func (t *Trace) ComputeStats() Stats {
 	s := Stats{Messages: len(t.Messages), Model: t.Model, StartedAt: t.CreatedAt, EndedAt: t.UpdatedAt}
 	count := func(text string) {
-		for _, m := range markerRe.FindAllStringSubmatch(text, -1) {
+		for _, m := range append(markerRe.FindAllStringSubmatch(text, -1), StandInRe.FindAllStringSubmatch(text, -1)...) {
 			if s.Redactions == nil {
 				s.Redactions = map[string]int{}
 			}
-			s.Redactions[m[1]]++
+			s.Redactions[strings.ToLower(m[1])]++
 		}
 	}
 	count(t.Title)

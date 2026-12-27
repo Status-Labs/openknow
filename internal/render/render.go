@@ -155,6 +155,10 @@ func HTML(p Page) ([]byte, error) {
 
 // chips replaces redaction markers in already-escaped HTML with styled chips.
 func chips(escaped string) string {
+	escaped = trace.StandInRe.ReplaceAllStringFunc(escaped, func(s string) string {
+		return `<span class="redacted" title="Replaced before sharing. The same number is the same one throughout.">` +
+			template.HTMLEscapeString(redact.StandInLabel(s)) + `</span>`
+	})
 	return markerRe.ReplaceAllStringFunc(escaped, func(s string) string {
 		label := redact.Label(markerRe.FindStringSubmatch(s)[1])
 		return `<span class="redacted" title="Removed before sharing">redacted · ` +

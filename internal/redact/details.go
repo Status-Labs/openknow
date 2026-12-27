@@ -56,14 +56,14 @@ var details = []Rule{
 	},
 }
 
-// startsWord reports whether the match isn't the tail of a longer word. The n in
-// an escaped newline, common in logged JSON, doesn't count as part of a word.
+// startsWord reports whether the match isn't the tail of a longer word. An
+// escaped newline, common in logged JSON, doesn't count as part of a word.
 func startsWord(s string, m []int) bool {
 	i := m[0]
 	if i == 0 || !wordChar(rune(s[i-1])) {
 		return true
 	}
-	return i > 1 && s[i-2] == '\\' && strings.IndexByte("nrt", s[i-1]) >= 0
+	return afterJoiner(s, i)
 }
 
 // Addresses that say nothing about anyone: public DNS servers.

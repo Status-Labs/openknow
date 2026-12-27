@@ -8,15 +8,18 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/Status-Labs/openknow/internal/redact"
 	"github.com/Status-Labs/openknow/internal/server"
 )
 
@@ -30,6 +33,9 @@ Usage:
   openknow-server user list                      list users with their trace counts
   openknow-server purge TRACE_ID [--yes]         delete a trace's content for good (e.g. a leaked secret)
   openknow-server move-objects [--yes]           list files stored under old names; --yes moves them
+  openknow-server clean [--names FILE] [--yes]   list what today's redaction would remove from stored
+                                                 sessions; --yes removes it for good. FILE has names
+                                                 to replace, one per line (- for standard input)
   openknow-server healthcheck                    exit 0 if the local server is ready (for containers)
 
 Environment (a ./.env file is loaded if present; real env vars win):
@@ -78,6 +84,8 @@ func main() {
 		err = purgeCmd(ctx, args)
 	case "move-objects":
 		err = moveObjectsCmd(ctx, args)
+	case "clean":
+		err = cleanCmd(ctx, args)
 	case "healthcheck":
 		err = healthcheck(ctx)
 	case "help", "-h", "--help":
@@ -274,6 +282,78 @@ func moveObjectsCmd(ctx context.Context, args []string) error {
 		}
 		return nil
 	})
+}
+
+func cleanCmd(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
+	yes := fs.Bool("yes", false, "clean them, instead of only listing")
+	names := fs.String("names", "", "file with names to replace, one per line (- for standard input)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	known, err := readNames(*names)
+	if err != nil {
+		return err
+	}
+	objects, where, err := openObjects(ctx)
+	if err != nil {
+		return err
+	}
+	return withDB(ctx, func(db *server.DB) error {
+		revs, err := db.StoredRevisions(ctx)
+		if err != nil {
+			return err
+		}
+		changed := 0
+		for _, r := range revs {
+			found, err := server.CleanRevision(ctx, db, objects, r, known, *yes)
+			if err != nil {
+				return fmt.Errorf("%s rev %d: %w", r.TraceID, r.Rev, err)
+			}
+			if len(found) == 0 {
+				continue
+			}
+			changed++
+			counts := map[string]int{}
+			for _, f := range found {
+				counts[f.Label] += max(f.Count, 1)
+			}
+			var parts []string
+			for _, l := range slices.Sorted(maps.Keys(counts)) {
+				parts = append(parts, fmt.Sprintf("%s ×%d", l, counts[l]))
+			}
+			fmt.Printf("%s rev %d: %s\n", r.TraceID, r.Rev, strings.Join(parts, ", "))
+		}
+		if *yes {
+			fmt.Printf("Cleaned %d of %d stored versions in %s\n", changed, len(revs), where)
+		} else {
+			fmt.Printf("%d of %d stored versions in %s would be cleaned. Run again with --yes to clean them. It can't be undone.\n", changed, len(revs), where)
+		}
+		return nil
+	})
+}
+
+func readNames(path string) ([]redact.Known, error) {
+	if path == "" {
+		return nil, nil
+	}
+	in := os.Stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		in = f
+	}
+	var known []redact.Known
+	sc := bufio.NewScanner(in)
+	for sc.Scan() {
+		if n := strings.TrimSpace(sc.Text()); n != "" && !strings.HasPrefix(n, "#") {
+			known = append(known, redact.Known{Kind: redact.KindName, Value: n})
+		}
+	}
+	return known, sc.Err()
 }
 
 func purgeCmd(ctx context.Context, args []string) error {

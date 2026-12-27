@@ -107,8 +107,14 @@ Nothing leaves your machine.
 Redaction runs our own rules first: API keys, cloud and Tigris keys, tokens, JWTs,
 private keys, auth headers, URL credentials, and `*_SECRET=`-style env values. Then it
 runs the [gitleaks](https://github.com/gitleaks/gitleaks) default rule set (200+
-providers) as a broad net. Last, it removes public IP addresses, public keys and key fingerprints.
-The server removes those too, but refuses uploads with secrets. It **can't catch everything**, so check the preview before
+providers) as a broad net. Then it removes public IP addresses, public keys and key fingerprints.
+
+Last, it replaces personal details with numbered stand-ins such as `[EMAIL_1]`, the same one each time:
+email addresses, card numbers, IBANs, and your own name, username and computer name. Add people,
+customers or projects with `openknow hide "Ada Lovelace" Acme`; that list stays on your machine.
+Names you haven't listed stay in, so this doesn't make a session anonymous.
+
+The server removes what it can recognize too, but refuses uploads with secrets. It **can't catch everything**, so check the preview before
 sharing. The server runs the same checks again on every upload.
 
 In a Claude Code or OpenCode chat, `openknow` uses that chat unless you name a session.

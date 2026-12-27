@@ -108,8 +108,10 @@ openknow grant LINK --team --revoke</pre>
 
   <h2 id="secrets">Secrets and redaction</h2>
   <p>Before uploading, OpenKnow replaces API keys, tokens, private keys, passwords in URLs and similar secrets with a <code>[REDACTED]</code> marker. The server checks again and refuses an upload if it finds something that was missed.</p>
-  <p>It also removes public IP addresses, SSH and other public keys, and key fingerprints. They aren't secret, but they show where your machines are. Local addresses such as <code>127.0.0.1</code> and <code>192.168.1.10</code> stay, because sessions are hard to follow without them. Sessions shared before this was added keep theirs until you share them again, and the older version stays in the <strong>rev</strong> menu.</p>
-  <p><strong>Redaction can't catch everything.</strong> Prompts, replies, tool output, file contents and paths are shared as they are, so read the preview first.</p>
+  <p>It also removes public IP addresses, SSH and other public keys, and key fingerprints. They aren't secret, but they show where your machines are. Local addresses such as <code>127.0.0.1</code> and <code>192.168.1.10</code> stay, because sessions are hard to follow without them.</p>
+  <p>Personal details are replaced with numbered stand-ins such as <code>[EMAIL_1]</code>, the same one each time, so a chat still makes sense. That covers email addresses, card and bank account numbers, and your own name, username and computer name. OpenKnow can't recognize other names, so list the people, customers or projects you want replaced. The list stays on your computer:</p>
+  <pre><code>openknow hide "Ada Lovelace" Acme</code></pre>
+  <p><strong>Redaction can't catch everything, and it doesn't make a chat anonymous.</strong> Names you haven't listed, phone numbers, street addresses and domain names stay in. Read the preview first.</p>
   <p>If a secret got through:</p>
   <ol>
     <li>Replace the secret with a new one wherever it's used.</li>
