@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"github.com/Status-Labs/openknow/internal/redact"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -878,6 +880,106 @@ func TestServerRemovesDetails(t *testing.T) {
 	var found int
 	if err := e.db.pool.QueryRow(ctx, `SELECT count(*) FROM traces WHERE search @@ websearch_to_tsquery('simple', '93.184.216.34')`).Scan(&found); err != nil || found != 0 {
 		t.Errorf("search still has it: %d %v", found, err)
+	}
+}
+
+func TestCleanStoredRevisions(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	owner := e.member("owner@example.com")
+	res, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_c", "first")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_c", "first", "second")}); err != nil {
+		t.Fatal(err)
+	}
+	// Put back what an older server would have stored.
+	const private = "ssh root@93.184.216.34 for ada@acme-robotics.com at Acme"
+	revs, err := e.db.StoredRevisions(ctx)
+	if err != nil || len(revs) != 2 {
+		t.Fatal(revs, err)
+	}
+	read := func(rev int) (string, string) {
+		t.Helper()
+		key, err := e.db.RevisionKey(ctx, res.ID, rev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := e.objects.Get(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key, string(data)
+	}
+	for _, r := range revs {
+		key, data := read(r.Rev)
+		if err := e.objects.Delete(ctx, key); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.objects.Put(ctx, key, []byte(strings.Replace(data, "first", private, 1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.db.pool.Exec(ctx, `UPDATE traces SET title = 'For ada@acme-robotics.com', search = to_tsvector('simple', $1)`, private); err != nil {
+		t.Fatal(err)
+	}
+	b := e.browser()
+	b.signIn("owner@example.com", "/")
+	page := func(rev string) string { _, body, _ := b.get("/t/" + res.ID + "?rev=" + rev); return body }
+	if !strings.Contains(page("1"), "93.184.216.34") { // and now it's cached
+		t.Fatal("the setup didn't work")
+	}
+
+	known := []redact.Known{{Kind: redact.KindName, Value: "acme"}}
+	clean := func(write bool) (n int) {
+		t.Helper()
+		for _, r := range revs {
+			found, err := CleanRevision(ctx, e.db, e.objects, r, known, write)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n += len(found)
+		}
+		return n
+	}
+	oldKey, before := read(1)
+	if clean(false) == 0 {
+		t.Error("the preview found nothing")
+	}
+	if key, data := read(1); key != oldKey || data != before {
+		t.Error("the preview changed something")
+	}
+	clean(true)
+	if clean(false) != 0 {
+		t.Error("something is left after cleaning")
+	}
+	if e.objects.Len() != 2 {
+		t.Errorf("%d files, want 2", e.objects.Len())
+	}
+	if _, err := e.objects.Get(ctx, oldKey); err == nil {
+		t.Error("the original is still there")
+	}
+	for _, rev := range []string{"1", "2"} {
+		n, _ := strconv.Atoi(rev)
+		_, data := read(n)
+		for _, text := range []string{data, page(rev)} {
+			if strings.Contains(text, "93.184") || strings.Contains(text, "ada@") || strings.Contains(text, "at Acme") {
+				t.Errorf("rev %s still has private details", rev)
+			}
+		}
+		if !strings.Contains(data, "[EMAIL_1] at [NAME_1]") {
+			t.Errorf("rev %s: %s", rev, data)
+		}
+	}
+	var stale int
+	if err := e.db.pool.QueryRow(ctx, `SELECT count(*) FROM traces WHERE title LIKE '%ada%' OR search @@ websearch_to_tsquery('simple', 'acme')`).Scan(&stale); err != nil || stale != 0 {
+		t.Errorf("title or search still has it: %d %v", stale, err)
+	}
+	// Uploads still line up with what's stored.
+	up, err := owner.Upload(ctx, &api.UploadRequest{Trace: sampleTrace("ses_c", "first", "second", "third")})
+	if err != nil || up.Rev != 3 || up.ID != res.ID {
+		t.Errorf("upload after cleaning: %+v %v", up, err)
 	}
 }
 

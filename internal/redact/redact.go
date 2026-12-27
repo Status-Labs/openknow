@@ -1,6 +1,7 @@
 // Package redact removes well-known secret shapes from traces, using our own
 // rules plus the gitleaks default rule set. It also removes public IP addresses
-// and public keys, which aren't secret but are private.
+// and public keys, which aren't secret but are private, and replaces personal
+// details such as email addresses with stand-ins.
 //
 // It is shared by the CLI (which redacts before anything leaves the machine)
 // and the server (which re-runs it on every upload and rejects any secret).
@@ -14,7 +15,9 @@ package redact
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -32,6 +35,10 @@ type Finding struct {
 	Snippet string `json:"snippet"`
 	// Detail marks something private that isn't a secret, such as an IP address.
 	Detail bool `json:"detail,omitempty"`
+	// StandIn is what replaced a personal detail, such as [EMAIL_1]. There's one
+	// finding for each, however often it came up (Count).
+	StandIn string `json:"stand_in,omitempty"`
+	Count   int    `json:"count,omitempty"`
 }
 
 // Secrets returns the findings that aren't just details.
@@ -280,6 +287,7 @@ func redactString(s string) (string, []rawFinding) {
 
 type redactor struct {
 	findings []Finding
+	personal *personal
 }
 
 func (rd *redactor) str(s string, msg int, field string) string {
@@ -290,54 +298,73 @@ func (rd *redactor) str(s string, msg int, field string) string {
 	for _, f := range raw {
 		rd.findings = append(rd.findings, Finding{Message: msg, Field: field, Type: f.typ, Label: f.label, Snippet: f.snippet, Detail: f.detail})
 	}
-	return out
-}
-
-// value redacts every string inside decoded JSON, returning a new value.
-func (rd *redactor) value(v any, msg int, field string) any {
-	switch x := v.(type) {
-	case string:
-		return rd.str(x, msg, field)
-	case []any:
-		out := make([]any, len(x))
-		for i, item := range x {
-			out[i] = rd.value(item, msg, fmt.Sprintf("%s[%d]", field, i))
-		}
-		return out
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, item := range x {
-			out[k] = rd.value(item, msg, field+"."+k)
-		}
-		return out
-	default:
-		return v
-	}
+	return rd.personal.replace(out, msg, field)
 }
 
 // Trace returns a redacted deep copy of t and the findings. t is not modified.
-func Trace(t *trace.Trace) (*trace.Trace, []Finding) {
-	rd := &redactor{}
+// known lists personal details to look for besides those with a known format.
+func Trace(t *trace.Trace, known ...Known) (*trace.Trace, []Finding) {
+	rd := &redactor{personal: newPersonal(t, known)}
+	out := mapStrings(t, rd.str)
+	return out, append(rd.findings, rd.personal.findings()...)
+}
+
+type stringFunc func(s string, msg int, field string) string
+
+// mapStrings returns a deep copy of t with f applied to every piece of content,
+// always in the same order.
+func mapStrings(t *trace.Trace, f stringFunc) *trace.Trace {
 	out := *t
-	out.Title = rd.str(t.Title, 0, "title")
-	out.Cwd = rd.str(t.Cwd, 0, "cwd")
-	out.Model = rd.str(t.Model, 0, "model")
+	out.Title = f(t.Title, 0, "title")
+	out.Cwd = f(t.Cwd, 0, "cwd")
+	out.Model = f(t.Model, 0, "model")
 	out.Messages = make([]trace.Message, len(t.Messages))
 	for i, m := range t.Messages {
 		n := i + 1
-		m.Text = rd.str(m.Text, n, "text")
+		m.Text = f(m.Text, n, "text")
 		if m.Tools != nil {
 			tools := make([]trace.Tool, len(m.Tools))
 			for j, tool := range m.Tools {
 				prefix := fmt.Sprintf("tools[%d]", j)
-				tool.Name = rd.str(tool.Name, n, prefix+".name")
-				tool.Input = rd.value(tool.Input, n, prefix+".input")
-				tool.Output = rd.str(tool.Output, n, prefix+".output")
+				tool.Name = f(tool.Name, n, prefix+".name")
+				tool.Input = mapValue(tool.Input, f, n, prefix+".input")
+				tool.Output = f(tool.Output, n, prefix+".output")
 				tools[j] = tool
 			}
 			m.Tools = tools
 		}
 		out.Messages[i] = m
 	}
-	return &out, rd.findings
+	return &out
+}
+
+// mapValue applies f to every string inside decoded JSON, including object keys,
+// which can be file paths or email addresses.
+func mapValue(v any, f stringFunc, msg int, field string) any {
+	switch x := v.(type) {
+	case string:
+		return f(x, msg, field)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = mapValue(item, f, msg, fmt.Sprintf("%s[%d]", field, i))
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			key := f(k, msg, field)
+			name := key
+			for i := 2; ; i++ { // two keys can become the same marker
+				if _, taken := out[name]; !taken {
+					break
+				}
+				name = fmt.Sprintf("%s (%d)", key, i)
+			}
+			out[name] = mapValue(x[k], f, msg, field+"."+key)
+		}
+		return out
+	default:
+		return v
+	}
 }

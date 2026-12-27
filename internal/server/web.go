@@ -247,12 +247,12 @@ func (s *Server) handleAccess(w http.ResponseWriter, r *http.Request, sess *sess
 }
 
 func (s *Server) loadRevision(r *http.Request, id string, rev int) (*trace.Trace, error) {
-	if t := s.cache.get(id, rev); t != nil {
-		return t, nil
-	}
 	key, err := s.db.RevisionKey(r.Context(), id, rev)
 	if err != nil {
 		return nil, err
+	}
+	if t := s.cache.get(key); t != nil {
+		return t, nil
 	}
 	data, err := s.objects.Get(r.Context(), key)
 	if err != nil {
@@ -262,12 +262,13 @@ func (s *Server) loadRevision(r *http.Request, id string, rev int) (*trace.Trace
 	if err := json.Unmarshal(data, &t); err != nil {
 		return nil, err
 	}
-	s.cache.put(id, rev, &t)
+	s.cache.put(key, &t)
 	return &t, nil
 }
 
-// traceCache keeps recently viewed revisions in memory. Revisions are
-// immutable, so entries never go stale; access is still checked per request.
+// traceCache keeps recently viewed revisions in memory by object key. Objects
+// never change (cleaning a revision gives it a new one), so entries never go
+// stale; access is still checked per request.
 type traceCache struct {
 	mu    sync.Mutex
 	max   int
@@ -279,18 +280,15 @@ func newTraceCache(max int) *traceCache {
 	return &traceCache{max: max, items: map[string]*trace.Trace{}}
 }
 
-func cacheKey(id string, rev int) string { return id + "/" + strconv.Itoa(rev) }
-
-func (c *traceCache) get(id string, rev int) *trace.Trace {
+func (c *traceCache) get(key string) *trace.Trace {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.items[cacheKey(id, rev)]
+	return c.items[key]
 }
 
-func (c *traceCache) put(id string, rev int, t *trace.Trace) {
+func (c *traceCache) put(k string, t *trace.Trace) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	k := cacheKey(id, rev)
 	if _, ok := c.items[k]; ok {
 		return
 	}

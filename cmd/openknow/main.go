@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ Usage:
   openknow grant [trace] EMAIL...       let more people read a shared trace (--revoke to remove)
   openknow grant [trace] --team         let every member read it (--team --revoke to stop)
   openknow unshare [trace]              permanently unshare a trace
+  openknow hide NAME...                 always replace these names, such as customers (--remove to stop)
   openknow skill install                share from inside a Claude Code or OpenCode chat
   openknow note FILE.md --type TYPE --title TITLE   save a short write-up (bug, breakthrough or lesson)
   openknow lessons on|off               have your agent offer to save write-ups; it asks every time
@@ -71,6 +73,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return cmdUnshare(args[1:], stdout)
 	case "note":
 		return cmdNote(args[1:], stdout)
+	case "hide":
+		return cmdHide(args[1:], stdout)
 	case "skill":
 		return cmdSkill(args[1:], stdout)
 	case "lessons":
@@ -209,7 +213,11 @@ func cmdShare(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	red, findings := redact.Trace(raw)
+	known, err := privateNames()
+	if err != nil {
+		return err
+	}
+	red, findings := redact.Trace(raw, known...)
 
 	st := newStyle(os.Stdout)
 	st.label(out, "Session", fmt.Sprintf("%s  %s", st.bold(red.Title),
@@ -284,7 +292,7 @@ func printDetails(out io.Writer, st style, findings []redact.Finding) {
 	counts := map[string]int{}
 	var order []string
 	for _, f := range findings {
-		if !f.Detail {
+		if !f.Detail || f.StandIn != "" {
 			continue
 		}
 		if counts[f.Label] == 0 {
@@ -292,13 +300,36 @@ func printDetails(out io.Writer, st style, findings []redact.Finding) {
 		}
 		counts[f.Label]++
 	}
-	if len(order) == 0 {
-		return
-	}
 	for i, l := range order {
 		order[i] = fmt.Sprintf("%s ×%d", l, counts[l])
 	}
-	st.label(out, "Private", st.yellow(strings.Join(order, ", ")+" redacted"))
+	if len(order) > 0 {
+		st.label(out, "Private", st.yellow(strings.Join(order, ", ")+" redacted"))
+	}
+	printPersonal(out, st, findings)
+}
+
+// printPersonal lists what personal details were replaced with, most frequent first.
+func printPersonal(out io.Writer, st style, findings []redact.Finding) {
+	var all []redact.Finding
+	for _, f := range findings {
+		if f.StandIn != "" {
+			all = append(all, f)
+		}
+	}
+	if len(all) == 0 {
+		return
+	}
+	slices.SortStableFunc(all, func(a, b redact.Finding) int { return b.Count - a.Count })
+	st.label(out, "Personal", st.yellow(plural(len(all), "personal detail")+" replaced"))
+	const max = 12
+	for i, f := range all {
+		if i == max {
+			fmt.Fprintln(out, st.dim(fmt.Sprintf("         … and %d more (listed in the preview)", len(all)-max)))
+			break
+		}
+		fmt.Fprintf(out, "         %-20s %s %s\n", f.Label, f.Snippet, st.dim(fmt.Sprintf("×%d", f.Count)))
+	}
 }
 
 // writePreview writes the rendered page and the exact upload JSON. Files are

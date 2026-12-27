@@ -26,7 +26,7 @@ func sample() *trace.Trace {
 		CreatedAt: at,
 		Messages: []trace.Message{
 			{Role: "user", CreatedAt: at, Text: "Hi <img src=x onerror=alert(1)> and [click](javascript:alert(2))\n\n<script>alert(3)</script>"},
-			{Role: "assistant", CreatedAt: at, Text: "Here:\n\n```go\nfunc main() {}\n```\n\nKey was " + redact.Marker("openai_key"),
+			{Role: "assistant", CreatedAt: at, Text: "Here:\n\n```go\nfunc main() {}\n```\n\nKey was " + redact.Marker("openai_key") + " from [EMAIL_1]",
 				Tools: []trace.Tool{
 					{Name: "shell", Input: map[string]any{"command": "echo </pre><script>alert(4)</script>", "workdir": "/tmp"}, Output: "line1\nline2\n" + redact.Marker("github_token")},
 					{Name: "read", Input: map[string]any{"filePath": "/etc/hosts"}, Output: "nope", Error: true},
@@ -67,6 +67,7 @@ func TestContent(t *testing.T) {
 	for _, want := range []string{
 		`class="chroma"`,                      // highlighted code block
 		`redacted · OpenAI key`,               // chip in prose
+		`>Email address 1<`,                   // a stand-in
 		`redacted · GitHub token`,             // chip in tool output
 		`<span class="t-name">shell</span>`,   // tool row
 		`echo &lt;/pre&gt;&lt;script&gt;`,     // escaped command

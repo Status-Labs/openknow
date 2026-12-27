@@ -216,7 +216,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, u *apiUser
 		})
 		return
 	}
-	// Without IP addresses and public keys, which CLIs before v0.4 leave in.
+	// Without IP addresses, public keys, email addresses and the like, which older
+	// CLIs leave in.
 	t = red
 
 	grants, err := parseGrants(req.Grants)

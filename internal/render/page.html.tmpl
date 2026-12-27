@@ -118,7 +118,7 @@
     <div class="notice">
       <p><strong>This is a local preview. Nothing has been uploaded.</strong>
       It shows exactly what <code>openknow share</code> would send, after redaction.</p>
-      <p class="muted">Redaction catches common secret formats but can't catch everything. Prompts, tool output, file contents, paths and env values are included as you see them here.</p>
+      <p class="muted">Redaction catches common secret formats and personal details but can't catch everything, especially other people's names. Prompts, tool output, file contents, paths and env values are included as you see them here.</p>
     </div>
     {{- end}}
 
@@ -130,7 +130,7 @@
         <li>
           {{- if .Message}}<a href="#m{{.Message}}">{{.Location}}</a>{{else}}<span>{{.Location}}</span>{{end}}
           <span class="f-label">{{.Label}}</span>
-          <code>{{.Snippet}}</code>
+          <code>{{.Snippet}}</code>{{if gt .Count 1}} <span>×{{.Count}}</span>{{end}}
         </li>
         {{- end}}
       </ul>
