@@ -77,6 +77,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/traces", s.withAPIUser(s.handleMyTraces))
 	mux.HandleFunc("POST /api/traces/{id}/grants", s.withAPIUser(s.handleGrants))
 	mux.HandleFunc("POST /api/traces/{id}/unshare", s.withAPIUser(s.handleUnshare))
+	mux.HandleFunc("POST /api/search", s.withAPIUser(s.handleSearch))
+	mux.HandleFunc("POST /api/traces/{id}/read", s.withAPIUser(s.handleRead))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "not found")
 	})

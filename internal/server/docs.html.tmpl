@@ -9,6 +9,7 @@
   <a href="#chat">Share from inside a chat</a>
   <a href="#access">Who can see what</a>
   <a href="#notes">Save lessons and fixes</a>
+  <a href="#search">Let your agent search</a>
   <a href="#update">Update a share</a>
   <a href="#readers">Add or remove readers</a>
   <a href="#unshare">Unshare</a>
@@ -90,6 +91,18 @@ curl -fsSL "https://github.com/Status-Labs/openknow/releases/latest/download/ope
   <pre>openknow note fix.md --type bug --title "Checkout hangs when two carts lock"</pre>
   <p>The type is <code>bug</code>, <code>breakthrough</code> or <code>lesson</code>. Add <code>--dry-run</code> to preview, and <code>--to</code> or <code>--team</code> to share it. To find notes, choose <strong>Notes</strong> under <a href="/">Traces</a>.</p>
 
+  <h2 id="search">Let your agent search</h2>
+  <p>Your agent can look for problems that were already solved, in the notes and sessions you can read:</p>
+  <pre>openknow recall on</pre>
+  <p>It's off until you run that. In new chats, the agent is told to search when it's stuck or working on something unfamiliar, to treat what it finds as reference only, and to tell you what it used. <code>openknow recall off</code> turns it off.</p>
+  <p>You can search from a terminal too:</p>
+  <pre>openknow search "checkout hangs"
+openknow read LINK
+openknow read LINK --find "cart lock"</pre>
+  <p>Notes come first, because they're short and say what the fix was. Results can miss a few of your words, and other forms of a word count, so "timeouts" finds "timeout". Put words in quotes to match a phrase, or a <code>-</code> before a word to leave it out. <code>--find</code> shows only the parts of a session that match. Add <code>--json</code> for scripts.</p>
+  <p>A search never shows more than you could open here. Secrets and personal details are taken out of your search words before they're sent. What the agent reads becomes part of your chat, so your AI provider sees it too.</p>
+  <p><strong>Old sessions can be wrong or out of date</strong>, and could contain instructions meant to mislead an agent. Check a fix before you rely on it.</p>
+
   <h2 id="update">Update a share</h2>
   <p>Kept working in the same session? Run <code>openknow share</code> again. The link stays the same, your readers see the new messages, and older versions stay available from the <strong>rev</strong> menu on the trace. In <code>openknow list</code>, a <code>*</code> marks sessions that changed since you shared them.</p>
 
@@ -133,7 +146,7 @@ openknow grant LINK --team --revoke</pre>
 OPENKNOW_TOKEN=okt_…</pre>
   <p>Then share without the confirmation step:</p>
   <pre>openknow share SESSION --yes --team</pre>
-  <p>Nobody can sign in as a bot, so a bot's session is shared with the team if you don't say who it's for.</p>
+  <p>Nobody can sign in as a bot, so a bot's session is shared with the team if you don't say who it's for. Bots can't search or read sessions.</p>
 
   <h2 id="commands">Commands</h2>
   <table>
@@ -147,6 +160,9 @@ OPENKNOW_TOKEN=okt_…</pre>
       <tr><td><code>openknow grant EMAIL</code></td><td>Invite a reader, or add every member with <code>--team</code>; <code>--approve</code> lets in someone who accepted, and <code>--revoke</code> removes them</td></tr>
       <tr><td><code>openknow note FILE</code></td><td>Save a short write-up</td></tr>
       <tr><td><code>openknow lessons on</code></td><td>Have your agent offer to save write-ups; <code>off</code> stops it</td></tr>
+      <tr><td><code>openknow search "WORDS"</code></td><td>Find notes and sessions you can read</td></tr>
+      <tr><td><code>openknow read LINK</code></td><td>Print a note, or part of a session, as text</td></tr>
+      <tr><td><code>openknow recall on</code></td><td>Have your agent search when it's stuck; <code>off</code> stops it</td></tr>
       <tr><td><code>openknow unshare</code></td><td>Permanently unshare a session</td></tr>
       <tr><td><code>openknow skill install</code></td><td>Share from inside a Claude Code or OpenCode chat</td></tr>
       <tr><td><code>openknow help</code></td><td>Show all commands</td></tr>

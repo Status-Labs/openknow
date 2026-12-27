@@ -387,18 +387,20 @@ type traceRow struct {
 	Tools      int
 	UpdatedAt  time.Time
 	NoteType   string // empty for sessions
+	Cwd        string // the project name, for notes
 	Team       bool   // every member can read it
 	Granted    bool   // the viewer has an explicit grant
 	Readers    int    // people it's shared with by email
+	Matched    int    // how many of the words searched for it has
 }
 
 const traceCols = `t.id, t.owner_email, o.kind, t.title, t.agent, t.session_id, t.current_rev,
-	t.message_count, t.tool_count, t.updated_at, t.team, t.note_type`
+	t.message_count, t.tool_count, t.updated_at, t.team, t.note_type, t.cwd`
 
 func scanTrace(r pgx.Row, extra ...any) (traceRow, error) {
 	var t traceRow
 	err := r.Scan(append([]any{&t.ID, &t.OwnerEmail, &t.OwnerKind, &t.Title, &t.Agent, &t.SessionID,
-		&t.CurrentRev, &t.Messages, &t.Tools, &t.UpdatedAt, &t.Team, &t.NoteType}, extra...)...)
+		&t.CurrentRev, &t.Messages, &t.Tools, &t.UpdatedAt, &t.Team, &t.NoteType, &t.Cwd}, extra...)...)
 	return t, err
 }
 
@@ -458,27 +460,46 @@ func (d *DB) Revisions(ctx context.Context, id string) ([]revisionRow, error) {
 type traceFilter struct {
 	Owner string
 	Kind  string // "sessions" or "notes"
-	Query string // words to search for, web-search style
+	Query string // what to search for, as typed
+
+	search *searchQuery // Query, parsed
 }
 
-// VisibleTraces lists traces the user may see, newest first.
+// VisibleTraces lists traces the user may see, newest first. A search puts notes
+// first, since they're short and say what the answer was, then the best matches.
 func (d *DB) VisibleTraces(ctx context.Context, email string, f traceFilter, limit int) ([]traceRow, error) {
+	q := f.search
+	if q == nil {
+		var err error
+		if q, err = d.ParseQuery(ctx, f.Query); err != nil {
+			return nil, err
+		}
+	}
+	searching := f.Query != "" || f.search != nil
+	if searching && len(q.terms) == 0 {
+		return nil, nil
+	}
 	rows, err := d.pool.Query(ctx, `SELECT `+traceCols+`,
 		  EXISTS (SELECT 1 FROM grants g WHERE g.trace_id = t.id AND g.email = $1),
-		  (SELECT count(*) FROM grants g WHERE g.trace_id = t.id)
+		  (SELECT count(*) FROM grants g WHERE g.trace_id = t.id), s.matched
 		FROM traces t JOIN users o ON o.email = t.owner_email
+		CROSS JOIN LATERAL (SELECT count(*) AS matched FROM unnest($5::text[]) w WHERE t.search @@ w::tsquery) s
 		WHERE ($3 = '' OR t.owner_email = $3)
 		  AND ($4 = '' OR (t.agent = 'note') = ($4 = 'notes'))
-		  AND ($5 = '' OR t.search @@ websearch_to_tsquery('simple', $5)) AND `+visibleTo+`
-		ORDER BY t.updated_at DESC LIMIT $2`, email, limit, f.Owner, f.Kind, f.Query)
+		  AND ($6::text = '' OR (t.search @@ $6::text::tsquery AND s.matched >= $8
+		       AND ($7::text = '' OR NOT t.search @@ $7::text::tsquery)))
+		  AND `+visibleTo+`
+		ORDER BY ($6::text <> '' AND t.agent = 'note') DESC, s.matched DESC,
+		  CASE WHEN $6::text <> '' THEN ts_rank_cd(t.search, $6::text::tsquery, 1) END DESC, t.updated_at DESC
+		LIMIT $2`, email, limit, f.Owner, f.Kind, q.list(), orQueries(q.list()), orQueries(q.exclude), q.minMatch())
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (traceRow, error) {
 		var granted bool
-		var readers int
-		t, err := scanTrace(r, &granted, &readers)
-		t.Granted, t.Readers = granted, readers
+		var readers, matched int
+		t, err := scanTrace(r, &granted, &readers, &matched)
+		t.Granted, t.Readers, t.Matched = granted, readers, matched
 		return t, err
 	})
 }
