@@ -107,7 +107,8 @@ Nothing leaves your machine.
 Redaction runs our own rules first: API keys, cloud and Tigris keys, tokens, JWTs,
 private keys, auth headers, URL credentials, and `*_SECRET=`-style env values. Then it
 runs the [gitleaks](https://github.com/gitleaks/gitleaks) default rule set (200+
-providers) as a broad net. It **can't catch everything**, so check the preview before
+providers) as a broad net. Last, it removes public IP addresses, public keys and key fingerprints.
+The server removes those too, but refuses uploads with secrets. It **can't catch everything**, so check the preview before
 sharing. The server runs the same checks again on every upload.
 
 In a Claude Code or OpenCode chat, `openknow` uses that chat unless you name a session.

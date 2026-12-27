@@ -260,7 +260,9 @@ func previewReaders(t *trace.Trace, to []string, team bool) string {
 	return readersText(plan.team, plan.grants)
 }
 
-func printFindings(out io.Writer, st style, findings []redact.Finding) {
+func printFindings(out io.Writer, st style, all []redact.Finding) {
+	findings := redact.Secrets(all)
+	defer printDetails(out, st, all)
 	if len(findings) == 0 {
 		st.label(out, "Secrets", st.green("none detected"))
 		return
@@ -274,6 +276,29 @@ func printFindings(out io.Writer, st style, findings []redact.Finding) {
 		}
 		fmt.Fprintf(out, "         %-8s %-22s %s\n", f.Location(), f.Label, st.dim(f.Snippet))
 	}
+}
+
+// printDetails counts the private details that were removed, such as IP addresses.
+// There can be hundreds, so it doesn't list them.
+func printDetails(out io.Writer, st style, findings []redact.Finding) {
+	counts := map[string]int{}
+	var order []string
+	for _, f := range findings {
+		if !f.Detail {
+			continue
+		}
+		if counts[f.Label] == 0 {
+			order = append(order, f.Label)
+		}
+		counts[f.Label]++
+	}
+	if len(order) == 0 {
+		return
+	}
+	for i, l := range order {
+		order[i] = fmt.Sprintf("%s ×%d", l, counts[l])
+	}
+	st.label(out, "Private", st.yellow(strings.Join(order, ", ")+" redacted"))
 }
 
 // writePreview writes the rendered page and the exact upload JSON. Files are

@@ -1,8 +1,9 @@
 // Package redact removes well-known secret shapes from traces, using our own
-// rules plus the gitleaks default rule set.
+// rules plus the gitleaks default rule set. It also removes public IP addresses
+// and public keys, which aren't secret but are private.
 //
 // It is shared by the CLI (which redacts before anything leaves the machine)
-// and the server (which re-runs it on every upload and rejects any hit).
+// and the server (which re-runs it on every upload and rejects any secret).
 // Redaction reduces risk; it cannot guarantee that every secret is caught.
 //
 // Rules use RE2 (linear time, no lookaround), so boundary conditions that a
@@ -29,6 +30,19 @@ type Finding struct {
 	Type    string `json:"type"`
 	Label   string `json:"label"`
 	Snippet string `json:"snippet"`
+	// Detail marks something private that isn't a secret, such as an IP address.
+	Detail bool `json:"detail,omitempty"`
+}
+
+// Secrets returns the findings that aren't just details.
+func Secrets(all []Finding) []Finding {
+	var out []Finding
+	for _, f := range all {
+		if !f.Detail {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Location is a short human-readable position, e.g. "msg 7" or "title".
@@ -70,6 +84,8 @@ type Rule struct {
 	// maskPrefix is how many leading bytes of a whole-match secret to show
 	// in the snippet.
 	maskPrefix int
+	// detail marks rules for private details rather than secrets.
+	detail bool
 }
 
 func token(name, label, pattern string, notBefore, notAfter charClass, maskPrefix int) Rule {
@@ -177,7 +193,10 @@ func group(s string, m []int, g int) string {
 	return s[m[2*g]:m[2*g+1]]
 }
 
-type rawFinding struct{ typ, label, snippet string }
+type rawFinding struct {
+	typ, label, snippet string
+	detail              bool
+}
 
 // apply redacts every match of r in s and returns the result and findings.
 func (r Rule) apply(s string) (string, []rawFinding) {
@@ -232,7 +251,7 @@ func (r Rule) apply(s string) (string, []rawFinding) {
 		b.WriteString(s[last:secStart])
 		b.WriteString(Marker(r.Name))
 		last = secEnd
-		found = append(found, rawFinding{r.Name, r.Label, snippet})
+		found = append(found, rawFinding{r.Name, r.Label, snippet, r.detail})
 	}
 	if found == nil {
 		return s, nil
@@ -241,7 +260,8 @@ func (r Rule) apply(s string) (string, []rawFinding) {
 	return b.String(), found
 }
 
-// redactString redacts s with our rules in order, then gitleaks' rules.
+// redactString redacts s with our rules in order, then gitleaks' rules, then the
+// rules for private details.
 func redactString(s string) (string, []rawFinding) {
 	var all []rawFinding
 	for _, r := range Rules {
@@ -250,7 +270,12 @@ func redactString(s string) (string, []rawFinding) {
 		all = append(all, f...)
 	}
 	s, f := redactGitleaks(s)
-	return s, append(all, f...)
+	all = append(all, f...)
+	for _, r := range details {
+		s, f = r.apply(s)
+		all = append(all, f...)
+	}
+	return s, all
 }
 
 type redactor struct {
@@ -263,7 +288,7 @@ func (rd *redactor) str(s string, msg int, field string) string {
 	}
 	out, raw := redactString(s)
 	for _, f := range raw {
-		rd.findings = append(rd.findings, Finding{Message: msg, Field: field, Type: f.typ, Label: f.label, Snippet: f.snippet})
+		rd.findings = append(rd.findings, Finding{Message: msg, Field: field, Type: f.typ, Label: f.label, Snippet: f.snippet, Detail: f.detail})
 	}
 	return out
 }
